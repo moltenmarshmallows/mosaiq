@@ -79,13 +79,13 @@
       "minimatch": "^11.0.0"
     },
     "@sentry/bundler-plugins": {
-      "glob": "^14.0.2"
+      "glob": "^15.0.0"
     },
     "@vercel/nft": {
-      "glob": "^14.0.2"
+      "glob": "^15.0.0"
     },
     "workbox-build": {
-      "glob": "^14.0.2"
+      "glob": "^15.0.0"
     },
     "miniflare": {
       "sharp": "0.35.5"
