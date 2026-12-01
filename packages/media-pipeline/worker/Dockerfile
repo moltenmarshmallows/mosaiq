@@ -11,7 +11,13 @@ FROM ghcr.io/svt/encore-worker:latest AS encore-worker
 
 FROM ubuntu:26.04
 
-RUN apt-get update \
+# Canonical's archive is a recurring CI failure point; kernel.org is a signed
+# Ubuntu mirror and the canonical hosts remain as fallbacks.
+RUN sed -i \
+    -e 's|URIs: http://archive.ubuntu.com/ubuntu/|URIs: http://mirrors.edge.kernel.org/ubuntu/ http://archive.ubuntu.com/ubuntu/|' \
+    -e 's|URIs: http://security.ubuntu.com/ubuntu/|URIs: http://mirrors.edge.kernel.org/ubuntu/ http://security.ubuntu.com/ubuntu/|' \
+    /etc/apt/sources.list.d/ubuntu.sources \
+  && apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
