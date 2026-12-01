@@ -312,7 +312,7 @@ export function capturePostHogException(
 
     const client = getSharedPostHogClient(env);
     if (!client) return;
-    await client.captureExceptionImmediate(error, distinctId, properties);
+    await client.captureExceptionImmediate(error, { distinctId, properties });
   });
 }
 
