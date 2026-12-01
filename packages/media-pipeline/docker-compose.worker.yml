@@ -41,8 +41,7 @@ x-worker-env: &worker-env
   VMP_SKIP_BENCHMARK: ${VMP_SKIP_BENCHMARK:-0}
   ENCORE_WORKER_IDLE_SLEEP_S: ${ENCORE_WORKER_IDLE_SLEEP_S:-5}
   VMP_WORKER_VERSION: ${VMP_WORKER_VERSION:-docker}
-  # Optional: pin the registry identity / force a backend for testing.
-  VMP_WORKER_ID: ${VMP_WORKER_ID:-}
+  # Optional: force a backend for testing GPU workers.
   VMP_FORCE_BACKEND: ${VMP_FORCE_BACKEND:-}
 
 x-worker-common: &worker-common
@@ -69,6 +68,12 @@ services:
   # CPU-only worker (no GPU device passed). Also the auto-detect fallback.
   worker:
     <<: *worker-common
+    environment:
+      <<: *worker-env
+      # The pinned identity belongs to one service only; GPU workers use their
+      # container hostnames so copied .env files cannot overwrite each other.
+      VMP_WORKER_ID: ${VMP_WORKER_ID:-}
+      VMP_FORCE_BACKEND: cpu
 
   # NVIDIA — requires nvidia-container-toolkit on the host.
   #   docker compose ... --profile nvidia up -d worker-nvidia
@@ -79,7 +84,6 @@ services:
       - worker
     environment:
       <<: *worker-env
-      VMP_WORKER_ID: ${VMP_WORKER_ID:+$VMP_WORKER_ID-nvidia}
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}
     deploy:
@@ -97,9 +101,6 @@ services:
     profiles: [vaapi]
     depends_on:
       - worker
-    environment:
-      <<: *worker-env
-      VMP_WORKER_ID: ${VMP_WORKER_ID:+$VMP_WORKER_ID-vaapi}
     devices:
       - ${VAAPI_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128
     group_add:
