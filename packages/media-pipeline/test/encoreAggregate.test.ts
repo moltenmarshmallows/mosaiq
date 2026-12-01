@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   type AggregateJobRecord,
   aggregateJobIdFor,
+  aggregateJobUrlWithToken,
   buildAggregateEncoreJobDoc,
 } from '../encoreAggregate.js';
 import type { EncoreJob } from '../encoreClient.js';
@@ -73,5 +74,17 @@ describe('aggregateJobIdFor', () => {
     // Each attempt must get a distinct id so a retry can't collide with a
     // still-running prior packaging attempt.
     assert.notEqual(aggregateJobIdFor('abc'), aggregateJobIdFor('abc'));
+  });
+});
+
+describe('aggregateJobUrlWithToken', () => {
+  it('carries the token in the query string, never URL userinfo', () => {
+    const authed = new URL(
+      aggregateJobUrlWithToken('http://supervisor:8788/vmp/api/encoreJobAggregate/agg-1?x=1', 'secret'),
+    );
+    assert.equal(authed.username, '');
+    assert.equal(authed.password, '');
+    assert.equal(authed.searchParams.get('pt'), 'secret');
+    assert.equal(authed.searchParams.get('x'), '1');
   });
 });

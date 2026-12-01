@@ -31,7 +31,7 @@ x-worker-env: &worker-env
   ENCORE_SETTINGS_REDIS_URI: ${WORKER_REDIS_URI:-redis://:${VMP_REDIS_PASSWORD:?Set VMP_REDIS_PASSWORD}@${VMP_COORDINATOR:-redis}:6379}
   ENCORE_SETTINGS_PROFILE_LOCATION: file:/profiles/profiles.yml
   ENCORE_SETTINGS_SHARED_WORK_DIR: /shared/work
-  ENCORE_SETTINGS_CONCURRENCY: "2"
+  ENCORE_SETTINGS_CONCURRENCY: "3"
   # Supervisor base URL — passes through whatever the operator set (the
   # heartbeat sends X-VMP-Worker-Token, so remote workers should point this at
   # an https:// TLS terminator, not a cleartext http:// hop).
@@ -41,8 +41,7 @@ x-worker-env: &worker-env
   VMP_SKIP_BENCHMARK: ${VMP_SKIP_BENCHMARK:-0}
   ENCORE_WORKER_IDLE_SLEEP_S: ${ENCORE_WORKER_IDLE_SLEEP_S:-5}
   VMP_WORKER_VERSION: ${VMP_WORKER_VERSION:-docker}
-  # Optional: pin the registry identity / force a backend for testing.
-  VMP_WORKER_ID: ${VMP_WORKER_ID:-}
+  # Optional: force a backend for testing GPU workers.
   VMP_FORCE_BACKEND: ${VMP_FORCE_BACKEND:-}
 
 x-worker-common: &worker-common
@@ -69,12 +68,20 @@ services:
   # CPU-only worker (no GPU device passed). Also the auto-detect fallback.
   worker:
     <<: *worker-common
+    environment:
+      <<: *worker-env
+      # The pinned identity belongs to one service only; GPU workers use their
+      # container hostnames so copied .env files cannot overwrite each other.
+      VMP_WORKER_ID: ${VMP_WORKER_ID:-}
+      VMP_FORCE_BACKEND: cpu
 
   # NVIDIA — requires nvidia-container-toolkit on the host.
   #   docker compose ... --profile nvidia up -d worker-nvidia
   worker-nvidia:
     <<: *worker-common
     profiles: [nvidia]
+    depends_on:
+      - worker
     environment:
       <<: *worker-env
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
@@ -92,6 +99,8 @@ services:
   worker-vaapi:
     <<: *worker-common
     profiles: [vaapi]
+    depends_on:
+      - worker
     devices:
       - ${VAAPI_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128
     group_add:
@@ -111,6 +120,7 @@ services:
       REDIS_URL: ${WORKER_REDIS_URI:-redis://:${VMP_REDIS_PASSWORD:-}@${VMP_COORDINATOR:-redis}:6379}
       REDIS_QUEUE: ${REDIS_QUEUE:-packaging-queue}
       CALLBACK_URL: ${PACKAGER_CALLBACK_URL:-http://vmp:${VMP_PACKAGER_SECRET:-}@${VMP_COORDINATOR:-vmp-supervisor}:8788/vmp/api}
+      ENCORE_PASSWORD: ${VMP_PACKAGER_SECRET:-}
       PACKAGE_OUTPUT_FOLDER: ${PACKAGE_OUTPUT_FOLDER:-}
       OUTPUT_SUBFOLDER_TEMPLATE: ${OUTPUT_SUBFOLDER_TEMPLATE:-/$$EXTERNALID$$}
       HLS_MANIFEST_NAME_TEMPLATE: ${HLS_MANIFEST_NAME_TEMPLATE:-master.m3u8}

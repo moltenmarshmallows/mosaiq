@@ -12,6 +12,14 @@ import crypto from 'node:crypto';
 import type { EncoreJob, EncoreJobOutput } from './encoreClient.js';
 
 export const AGGREGATE_JOB_PATH_PREFIX = '/vmp/api/encoreJobAggregate/';
+export const AGGREGATE_TOKEN_PARAM = 'pt';
+
+/** Add the per-job token without URL userinfo — Node fetch rejects those URLs. */
+export function aggregateJobUrlWithToken(encoreJobUrl: string, token: string): string {
+  const parsed = new URL(encoreJobUrl);
+  parsed.searchParams.set(AGGREGATE_TOKEN_PARAM, token);
+  return parsed.toString();
+}
 
 export type AggregateJobRecord = {
   /** Aggregate packaging job id (e.g. `agg-<videoId>`). */
