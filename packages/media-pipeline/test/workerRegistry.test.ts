@@ -4,6 +4,7 @@ import {
   _resetWorkerRegistryForTests,
   liveGpuWorkers,
   recordWorkerHeartbeat,
+  removeWorkerHeartbeat,
   type WorkerGpuBackend,
 } from '../workerRegistry.js';
 
@@ -75,5 +76,12 @@ describe('workerRegistry liveGpuWorkers', () => {
       workers.map((worker) => worker.workerId),
       ['nvenc'],
     );
+  });
+
+  it('removes a worker registration at shutdown', async () => {
+    await heartbeat('nvenc', 'nvenc', 0, false);
+    await removeWorkerHeartbeat('nvenc');
+
+    assert.deepEqual(await liveGpuWorkers(), []);
   });
 });

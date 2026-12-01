@@ -22,6 +22,7 @@ describe('supervisorAuth', () => {
     assert.equal(isExternallyAuthenticatedPath('/api/podcast-preview-rebuild', 'POST'), true);
     assert.equal(isExternallyAuthenticatedPath('/api/packaging/enqueue', 'POST'), true);
     assert.equal(isExternallyAuthenticatedPath('/vmp/api/packagerCallback/success', 'POST'), true);
+    assert.equal(isExternallyAuthenticatedPath('/api/workers/shutdown', 'POST'), true);
     assert.equal(requiresDashboardAuth('/', 'GET'), false);
     assert.equal(requiresDashboardAuth('/api/podcast-preview-rebuild', 'POST'), false);
     assert.equal(requiresDashboardAuth('/api/status', 'GET'), true);

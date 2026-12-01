@@ -145,15 +145,32 @@ heartbeat_loop() {
   done
 }
 
+deregister_worker() {
+  [ -n "${VMP_WORKER_TOKEN:-}" ] || return 0
+  payload=$(jq -cn --arg workerId "$WORKER_ID" '{workerId:$workerId}') || return 0
+  curl -sf -m 3 -X POST "$SUPERVISOR_URL/api/workers/shutdown" \
+    -H "x-vmp-worker-token: $VMP_WORKER_TOKEN" -H 'content-type: application/json' \
+    -d "$payload" >/dev/null 2>&1 || true
+}
+
 WORKER_PID_FILE="${WORKER_PID_FILE:-/tmp/encore-worker.pid}"
 WORKER_OK_FILE="${WORKER_OK_FILE:-/tmp/encore-worker.ok}"
 # Drop a marker left by an earlier run before the first heartbeat.
 rm -f "$WORKER_OK_FILE"
 heartbeat_loop &
+heartbeat_pid=$!
 
 worker_pid=""
 forward_signal() {
-  [ -n "$worker_pid" ] && kill -TERM "$worker_pid" 2>/dev/null && wait "$worker_pid" 2>/dev/null
+  if [ -n "$heartbeat_pid" ]; then
+    kill -TERM "$heartbeat_pid" 2>/dev/null || true
+    wait "$heartbeat_pid" 2>/dev/null || true
+  fi
+  deregister_worker
+  if [ -n "$worker_pid" ]; then
+    kill -TERM "$worker_pid" 2>/dev/null || true
+    wait "$worker_pid" 2>/dev/null || true
+  fi
   exit 143
 }
 trap 'forward_signal' TERM INT

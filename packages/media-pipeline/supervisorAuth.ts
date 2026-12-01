@@ -30,6 +30,7 @@ export function isPackagerCallbackPath(pathname: string, method: string): boolea
 /** Worker heartbeat + packager-facing aggregate job doc — verified per-route. */
 export function isPipelineServicePath(pathname: string, method: string): boolean {
   if (method === 'POST' && pathname === '/api/workers/heartbeat') return true;
+  if (method === 'POST' && pathname === '/api/workers/shutdown') return true;
   if (method === 'GET' && /^\/vmp\/api\/encoreJobAggregate\/[^/]+$/.test(pathname)) return true;
   if (method === 'POST' && pathname === '/vmp/api/tus-hook') return true;
   // API-driven source ingest — HMAC-signed like the rebuild webhook.

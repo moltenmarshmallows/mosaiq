@@ -57,6 +57,7 @@ import {
   listWorkers,
   recordWorkerHeartbeat,
   redisHealthy,
+  removeWorkerHeartbeat,
   type WorkerGpuBackend,
 } from './workerRegistry.js';
 import { writeObjectBodyToFile } from './writeObjectBodyToFile.js';
@@ -1804,6 +1805,22 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ── Encode worker fleet ────────────────────────────────────────────────
+  if (req.method === 'POST' && url.pathname === '/api/workers/shutdown') {
+    if (!workerToken || !verifyWorkerToken(req)) {
+      json(res, { error: 'Unauthorized' }, 401);
+      return;
+    }
+    const body = (await readJsonBody(req)) as { workerId?: string } | null;
+    const workerId = String(body?.workerId || '').trim();
+    if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(workerId)) {
+      json(res, { error: 'Invalid worker shutdown' }, 400);
+      return;
+    }
+    await removeWorkerHeartbeat(workerId);
+    json(res, { ok: true });
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/workers/heartbeat') {
     if (!workerToken || !verifyWorkerToken(req)) {
       json(res, { error: 'Unauthorized' }, 401);

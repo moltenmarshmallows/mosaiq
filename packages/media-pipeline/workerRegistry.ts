@@ -153,6 +153,19 @@ export async function recordWorkerHeartbeat(
   return record;
 }
 
+export async function removeWorkerHeartbeat(workerId: string): Promise<void> {
+  memoryWorkers.delete(workerId);
+  const client = await getRedis();
+  if (!client) return;
+  try {
+    await client.del(`${REDIS_KEY_PREFIX}${workerId}`);
+  } catch (err) {
+    process.stderr.write(
+      `[worker-registry] delete failed ${workerId}: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
+  }
+}
+
 async function listWorkersDetailed(): Promise<{
   workers: WorkerRecord[];
   scanComplete: boolean;
