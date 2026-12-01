@@ -8,7 +8,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 
 cat >"$TMP/encore-worker" <<'EOF'
 #!/bin/sh
-printf '%s\n' "$@" > "${ENCORE_ARGS_OUT:?}"
+{ printf '%s\n' "$@"; printf 'POLL=%s/%s\n' "$ENCORE_SETTINGS_POLL_QUEUE" "$ENCORE_SETTINGS_POLL_HIGHER_PRIO"; } > "${ENCORE_ARGS_OUT:?}"
 exit 0
 EOF
 chmod +x "$TMP/encore-worker"
@@ -25,3 +25,5 @@ timeout 2s sh "$ROOT/worker/entrypoint.sh" >/dev/null 2>&1 || true
 test -f "$TMP/args"
 grep -Fqx -- '--encore-settings.encoding.global-params[init_hw_device]=vaapi=va:/dev/dri/renderD128' "$TMP/args"
 grep -Fqx -- '--encore-settings.encoding.global-params[filter_hw_device]=va' "$TMP/args"
+
+grep -Fqx -- 'POLL=1/false' "$TMP/args"

@@ -11,6 +11,7 @@
  */
 
 import { createClient } from 'redis';
+import { ENCORE_BACKEND_QUEUE } from './encorePriorities.js';
 
 export type WorkerGpuBackend = 'nvenc' | 'vaapi' | 'cpu';
 
@@ -233,25 +234,21 @@ export async function liveWorkerBackends(): Promise<Set<WorkerGpuBackend>> {
   return backends;
 }
 
-/** Live GPU-capable worker counts per backend (cpu excluded). */
-export async function liveWorkerBackendCounts(): Promise<Map<WorkerGpuBackend, number>> {
-  const counts = new Map<WorkerGpuBackend, number>();
+/** Live GPU workers pinned to their own backend queue (cpu excluded). */
+export async function liveGpuWorkers(): Promise<WorkerRecord[]> {
   // A truncated SCAN under-counts a backend that is actually present — a
   // backend-specific profile could then route to a fleet that can't run it.
-  // Report nothing until a full scan succeeds; resolveSubmitBackend falls
-  // back to CPU (the queue every worker polls). Completeness travels with
-  // this listing — concurrent scans can't clobber each other's status.
   const { workers, scanComplete } = await listWorkersDetailed();
-  if (!scanComplete) return counts;
-  for (const worker of workers) {
-    if (worker.gpuBackend === 'cpu') continue;
-    // Only workers that can claim queue 0 count as GPU capacity: a worker
-    // pinned to queue 1 without higher-prio polling never drains prio>=50
-    // jobs, so counting it would route GPU profiles into a void.
-    if (worker.pollQueue !== 0 && worker.pollHigherPrio === false) continue;
-    counts.set(worker.gpuBackend, (counts.get(worker.gpuBackend) ?? 0) + 1);
-  }
-  return counts;
+  if (!scanComplete) return [];
+  return workers.filter((worker) => {
+    if (worker.gpuBackend === 'cpu') return false;
+    // A worker polling higher queues can steal another backend's jobs. Only
+    // exact queue pinning with higher-prio disabled is capability-safe.
+    return (
+      worker.pollQueue === ENCORE_BACKEND_QUEUE[worker.gpuBackend] &&
+      worker.pollHigherPrio === false
+    );
+  });
 }
 
 /** Test helper — reset in-memory + redis client state. */

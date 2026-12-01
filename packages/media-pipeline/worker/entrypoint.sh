@@ -89,16 +89,16 @@ if [ "${VMP_SKIP_BENCHMARK:-0}" != "1" ]; then
   fi
 fi
 
-# Capability class routing (see encorePriorities.ts): prio>=50 jobs sit in queue
-# 0. A worker polling queue 1 with higher-prio drains 0→1. CPU workers pin to
-# queue 1 only, so GPU-profile jobs can never land on a CPU-only box.
-if [ "$GPU_BACKEND" = "cpu" ]; then
-  export ENCORE_SETTINGS_POLL_QUEUE="${ENCORE_SETTINGS_POLL_QUEUE:-1}"
-  export ENCORE_SETTINGS_POLL_HIGHER_PRIO="${ENCORE_SETTINGS_POLL_HIGHER_PRIO:-false}"
-else
-  export ENCORE_SETTINGS_POLL_QUEUE="${ENCORE_SETTINGS_POLL_QUEUE:-1}"
-  export ENCORE_SETTINGS_POLL_HIGHER_PRIO="${ENCORE_SETTINGS_POLL_HIGHER_PRIO:-true}"
-fi
+# Backend-capability queues (see encorePriorities.ts): nvenc=0, vaapi=1,
+# cpu=2. Strict pinning is required — higher-prio polling can steal the other
+# GPU flavor's jobs.
+case "$GPU_BACKEND" in
+  nvenc) default_queue=0 ;;
+  vaapi) default_queue=1 ;;
+  *) default_queue=2 ;;
+esac
+export ENCORE_SETTINGS_POLL_QUEUE="${ENCORE_SETTINGS_POLL_QUEUE:-$default_queue}"
+export ENCORE_SETTINGS_POLL_HIGHER_PRIO="${ENCORE_SETTINGS_POLL_HIGHER_PRIO:-false}"
 export ENCORE_SETTINGS_WORKER_DRAIN_QUEUE="${ENCORE_SETTINGS_WORKER_DRAIN_QUEUE:-true}"
 
 # FFmpeg 8 requires hwupload's device bound explicitly; Encore global-params land before inputs.

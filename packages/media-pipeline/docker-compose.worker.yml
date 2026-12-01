@@ -31,7 +31,7 @@ x-worker-env: &worker-env
   ENCORE_SETTINGS_REDIS_URI: ${WORKER_REDIS_URI:-redis://:${VMP_REDIS_PASSWORD:?Set VMP_REDIS_PASSWORD}@${VMP_COORDINATOR:-redis}:6379}
   ENCORE_SETTINGS_PROFILE_LOCATION: file:/profiles/profiles.yml
   ENCORE_SETTINGS_SHARED_WORK_DIR: /shared/work
-  ENCORE_SETTINGS_CONCURRENCY: "2"
+  ENCORE_SETTINGS_CONCURRENCY: "3"
   # Supervisor base URL — passes through whatever the operator set (the
   # heartbeat sends X-VMP-Worker-Token, so remote workers should point this at
   # an https:// TLS terminator, not a cleartext http:// hop).
@@ -111,6 +111,7 @@ services:
       REDIS_URL: ${WORKER_REDIS_URI:-redis://:${VMP_REDIS_PASSWORD:-}@${VMP_COORDINATOR:-redis}:6379}
       REDIS_QUEUE: ${REDIS_QUEUE:-packaging-queue}
       CALLBACK_URL: ${PACKAGER_CALLBACK_URL:-http://vmp:${VMP_PACKAGER_SECRET:-}@${VMP_COORDINATOR:-vmp-supervisor}:8788/vmp/api}
+      ENCORE_PASSWORD: ${VMP_PACKAGER_SECRET:-}
       PACKAGE_OUTPUT_FOLDER: ${PACKAGE_OUTPUT_FOLDER:-}
       OUTPUT_SUBFOLDER_TEMPLATE: ${OUTPUT_SUBFOLDER_TEMPLATE:-/$$EXTERNALID$$}
       HLS_MANIFEST_NAME_TEMPLATE: ${HLS_MANIFEST_NAME_TEMPLATE:-master.m3u8}

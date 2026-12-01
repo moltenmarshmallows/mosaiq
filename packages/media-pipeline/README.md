@@ -32,7 +32,7 @@ Dashboard: `http://127.0.0.1:8788` (secret = `VMP_SUPERVISOR_DASHBOARD_SECRET`).
 
 Remote `--profile packager` instances need `PACKAGER_ENCORE_BASE_URL` + `PACKAGER_SUPERVISOR_BASE_URL` on the coordinator pointing at origins the worker host can resolve — with the Docker-name defaults they can only serve aggregate jobs.
 
-Every worker registers in the dashboard's **Encode workers** table and immediately adds concurrency. GPU workers drain GPU-class jobs first, then CPU work; CPU workers can never take a GPU-profile job.
+Every worker registers in the dashboard's **Encode workers** table and immediately adds concurrency. Workers pin to backend-specific queues; the submitter picks the fastest live GPU backend from each worker's startup benchmark.
 
 > **Deploy cutover:** swapping the coordinator stack does not migrate jobs already queued in the old Redis — drain the queue (dashboard queue depth → 0) or accept that in-flight jobs stay with the old stack until it is shut down. Workers are stateless and can be scaled/replaced anytime.
 
@@ -42,10 +42,11 @@ Every worker registers in the dashboard's **Encode workers** table and immediate
 
 ### How capability routing works
 
-Encore's two priority queues become **capability classes** (`encorePriorities.ts`):
+Encore's three priority queues become **backend capability classes** (`encorePriorities.ts`):
 
-- priority ≥ 50 → **queue 0, GPU class** (polled only by GPU workers via `poll-higher-prio`)
-- priority < 50 → **queue 1, CPU class** (all workers)
+- queue 0 → NVENC workers
+- queue 1 → VAAPI workers
+- queue 2 → CPU workers
 
 The pipeline asks the worker registry (`workerRegistry.ts`, Redis-backed heartbeats at `/api/workers/heartbeat`) which backends are **live right now**, then picks `*-gpu-nvenc` / `*-gpu-vaapi` profile variants only when a matching worker exists — otherwise the plain CPU profile. The coordinator's own GPU is irrelevant; profile choice always follows the fleet.
 

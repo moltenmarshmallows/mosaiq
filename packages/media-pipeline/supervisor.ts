@@ -24,7 +24,11 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildAggregateEncoreJobDoc } from './encoreAggregate.js';
+import {
+  AGGREGATE_TOKEN_PARAM,
+  aggregateJobUrlWithToken,
+  buildAggregateEncoreJobDoc,
+} from './encoreAggregate.js';
 import { getEncoreJob } from './encoreClient.js';
 import { IngestPlanError, planIngest } from './ingestSource.js';
 import { gauge, increment } from './metrics.js';
@@ -43,6 +47,7 @@ import {
   isLoopbackHost,
   REBUILD_WEBHOOK_PATHS,
   requiresDashboardAuth,
+  redactPackagerCallbackDetail,
   resolvePackagerCallbackJobId,
   verifyDashboardSecret,
   verifyPackagerCallbackSecret,
@@ -1689,17 +1694,12 @@ const server = http.createServer(async (req, res) => {
     if (packagerJobUrl !== reg.encoreJobUrl) {
       pushLog(`packaging rewrite encoreJobUrl ${reg.encoreJobUrl} → ${packagerJobUrl}`);
     }
-    // Aggregate URLs are fetched by the packager, which sends no headers —
-    // embed a one-shot per-job token rather than the master secret so the
-    // credential persisted in Redis (registry + queue message) is scoped to
-    // this job only.
+    // Self-authenticate the queued URL with a scoped token; never userinfo,
+    // which the stock packager's Node fetch rejects before any request.
     let aggregateToken: string | undefined;
     if (reg.aggregate) {
       aggregateToken = crypto.randomUUID();
-      const parsed = new URL(packagerJobUrl);
-      parsed.username = 'vmp';
-      parsed.password = aggregateToken;
-      packagerJobUrl = parsed.toString();
+      packagerJobUrl = aggregateJobUrlWithToken(packagerJobUrl, aggregateToken);
     }
     await registerPackagingJob({
       jobId: String(reg.jobId),
@@ -1793,7 +1793,9 @@ const server = http.createServer(async (req, res) => {
       );
       pushLog(`packager success jobId=${jobId}`);
     } else {
-      const errMsg = String(payload.error || payload.message || 'packager failure');
+      const errMsg = redactPackagerCallbackDetail(
+        String(payload.error || payload.message || 'packager failure'),
+      );
       await markPackagingFailed(jobId, errMsg);
       pushLog(`packager failure jobId=${jobId}: ${errMsg}`);
     }
@@ -1866,13 +1868,18 @@ const server = http.createServer(async (req, res) => {
       json(res, { error: 'Not found' }, 404);
       return;
     }
-    // The packager authenticates with the per-job token embedded in its copy
-    // of encoreJobUrl. Records queued before that rollout have no token and
-    // carry the shared secret instead — keep accepting it until they drain.
+    // New packager URLs carry the scoped token in a query parameter. Basic
+    // auth remains accepted for operators using ENCORE_PASSWORD and for
+    // legacy records queued by the userinfo rollout.
     const password = extractBasicAuthPassword(req);
-    const authorized = record.aggregateToken
-      ? password !== null && timingSafeEqualString(password, record.aggregateToken)
-      : verifyPackagerCallbackSecret(req, packagerSecret || '');
+    const queryToken = url.searchParams.get(AGGREGATE_TOKEN_PARAM);
+    const aggregateTokenMatches = Boolean(
+      record.aggregateToken &&
+        ((password !== null && timingSafeEqualString(password, record.aggregateToken)) ||
+          (queryToken !== null && timingSafeEqualString(queryToken, record.aggregateToken))),
+    );
+    const authorized =
+      verifyPackagerCallbackSecret(req, packagerSecret || '') || aggregateTokenMatches;
     if (!authorized) {
       json(res, { error: 'Unauthorized' }, 401);
       return;

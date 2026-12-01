@@ -256,7 +256,7 @@ const PROFILE_GPU_VARIANTS: Record<string, string[]> = {
  */
 export async function resolveEncoreProfile(
   profileBase: string,
-): Promise<{ profile: string; backend: GpuBackend; queueClass: 'gpu' | 'cpu' }> {
+): Promise<{ profile: string; backend: GpuBackend; queueClass: 'nvenc' | 'vaapi' | 'cpu' }> {
   const backend = await resolveSubmitBackend();
   const suffix = gpuProfileSuffixFor(backend);
   const variants = PROFILE_GPU_VARIANTS[profileBase];
@@ -264,9 +264,14 @@ export async function resolveEncoreProfile(
     ? ((suffix ? variants.find((c) => c.endsWith(suffix)) : undefined) ??
       variants[variants.length - 1])
     : resolveEncoreProfileBase(profileBase, suffix);
-  // Queue class follows the profile's requirement, not the fleet: a CPU-only
-  // profile (e.g. vmp-1080p) must stay in queue 1 even when GPU workers exist.
-  return { profile, backend, queueClass: profile.includes('-gpu-') ? 'gpu' : 'cpu' };
+  // Queue class follows the profile's requirement, not just the fleet backend:
+  // a CPU fallback must stay on the CPU queue even when GPU workers exist.
+  const queueClass = profile.includes('-gpu-nvenc')
+    ? 'nvenc'
+    : profile.includes('-gpu-vaapi')
+      ? 'vaapi'
+      : 'cpu';
+  return { profile, backend, queueClass };
 }
 
 export const ENCORE_PROFILES = {

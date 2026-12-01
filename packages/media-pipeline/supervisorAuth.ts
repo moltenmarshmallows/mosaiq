@@ -127,6 +127,14 @@ export function verifyPackagerCallbackSecret(
   return false;
 }
 
+
+/** Redact scoped packaging credentials before callback text is logged or stored. */
+export function redactPackagerCallbackDetail(message: string): string {
+  return String(message)
+    .replace(/([?&]pt=)[^&\s"']+/g, '$1***')
+    .replace(/(https?:\/\/)[^/\s"']+@/gi, '$1***@');
+}
+
 /**
  * Success callbacks include `jobId`. Failure callbacks from Eyevinn only send
  * `{ message }` where `message` is the raw Redis queue JSON (`{ jobId, url }`).
