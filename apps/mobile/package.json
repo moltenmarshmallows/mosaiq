@@ -22,14 +22,14 @@
     "shell-quote": "^1.11.0",
     "compression": "^1.8.2",
     "@expo/cli": {
-      "glob": "^14.0.2"
+      "glob": "^15.0.0"
     },
     "@expo/fingerprint": {
-      "glob": "^14.0.2",
+      "glob": "^15.0.0",
       "minimatch": "^11.0.5"
     },
     "@react-native-tvos/config-tv": {
-      "glob": "^14.0.2"
+      "glob": "^15.0.0"
     }
   },
   "dependencies": {
