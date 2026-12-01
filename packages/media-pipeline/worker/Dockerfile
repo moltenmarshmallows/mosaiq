@@ -20,7 +20,6 @@ RUN apt-get update \
     vainfo \
     mesa-va-drivers \
     intel-media-va-driver-non-free \
-    libmfx1 \
     libmfx-gen1.2 \
   && rm -rf /var/lib/apt/lists/*
 
