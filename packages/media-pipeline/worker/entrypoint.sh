@@ -101,6 +101,14 @@ else
 fi
 export ENCORE_SETTINGS_WORKER_DRAIN_QUEUE="${ENCORE_SETTINGS_WORKER_DRAIN_QUEUE:-true}"
 
+# FFmpeg 8 requires hwupload's device bound explicitly; Encore global-params land before inputs.
+set --
+if [ "$GPU_BACKEND" = "vaapi" ]; then
+  set -- \
+    "--encore-settings.encoding.global-params[init_hw_device]=vaapi=va:$VAAPI_DEVICE" \
+    "--encore-settings.encoding.global-params[filter_hw_device]=va"
+fi
+
 echo "worker=$WORKER_ID backend=$GPU_BACKEND pollQueue=$ENCORE_SETTINGS_POLL_QUEUE higherPrio=$ENCORE_SETTINGS_POLL_HIGHER_PRIO" >&2
 
 heartbeat_loop() {
@@ -152,7 +160,7 @@ trap 'forward_signal' TERM INT
 
 while true; do
   set +e
-  "$ENCORE_BIN" &
+  "$ENCORE_BIN" "$@" &
   worker_pid=$!
   echo "$worker_pid" > "$WORKER_PID_FILE"
   wait "$worker_pid"
