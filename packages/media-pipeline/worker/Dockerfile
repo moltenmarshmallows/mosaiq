@@ -9,7 +9,7 @@
 
 FROM ghcr.io/svt/encore-worker:latest AS encore-worker
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -20,7 +20,6 @@ RUN apt-get update \
     vainfo \
     mesa-va-drivers \
     intel-media-va-driver-non-free \
-    libmfx1 \
     libmfx-gen1.2 \
   && rm -rf /var/lib/apt/lists/*
 
