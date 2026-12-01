@@ -19,7 +19,7 @@
     "@vmp/payments": "*",
     "@vmp/shared": "*",
     "@vmp/storage": "*",
-    "posthog-node": "^5.52.5"
+    "posthog-node": "^6.0.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260921.1",
