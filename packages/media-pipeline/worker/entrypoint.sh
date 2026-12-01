@@ -32,23 +32,24 @@ probe() { # probe <label> <ffmpeg args...>
 }
 
 detect_backend() {
+  case "${VMP_FORCE_BACKEND:-}" in
+    nvenc|vaapi|cpu) echo "$VMP_FORCE_BACKEND"; return ;;
+  esac
+
   # 1-frame real encodes — presence of an encoder in `ffmpeg -encoders` does not
   # prove driver support, so probe actual device init.
-  if [ "${VMP_FORCE_BACKEND:-}" = "nvenc" ] || \
-     probe nvenc -init_hw_device cuda=cuda:0 -f lavfi -i testsrc2=size=128x128:rate=30 \
+  if probe nvenc -init_hw_device cuda=cuda:0 -f lavfi -i testsrc2=size=128x128:rate=30 \
        -frames:v 1 -filter_hw_device cuda -vf 'format=nv12,hwupload' -c:v h264_nvenc; then
     echo nvenc; return
   fi
   if [ -e "$VAAPI_DEVICE" ]; then
     # Covers AMD/Intel iGPU (i965/mesa) and Arc (iHD); QSV rides the VAAPI path.
-    if [ "${VMP_FORCE_BACKEND:-}" = "vaapi" ] || \
-       probe vaapi -init_hw_device "vaapi=va:$VAAPI_DEVICE" -filter_hw_device va \
+    if probe vaapi -init_hw_device "vaapi=va:$VAAPI_DEVICE" -filter_hw_device va \
          -f lavfi -i testsrc2=size=128x128:rate=30 -frames:v 1 \
          -vf 'format=nv12,hwupload' -c:v h264_vaapi; then
       echo vaapi; return
     fi
   fi
-  if [ "${VMP_FORCE_BACKEND:-}" = "cpu" ]; then echo cpu; return; fi
   echo cpu
 }
 
