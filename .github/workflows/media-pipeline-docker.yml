@@ -108,8 +108,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=vmp-media-pipeline
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=min,scope=vmp-media-pipeline,ignore-error=true' || '' }}
 
   build-worker:
     needs: changes
@@ -146,5 +146,5 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=vmp-encore-worker
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=min,scope=vmp-encore-worker,ignore-error=true' || '' }}

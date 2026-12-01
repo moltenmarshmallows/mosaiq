@@ -89,17 +89,25 @@ if [ "${VMP_SKIP_BENCHMARK:-0}" != "1" ]; then
   fi
 fi
 
-# Capability class routing (see encorePriorities.ts): prio>=50 jobs sit in queue
-# 0. A worker polling queue 1 with higher-prio drains 0→1. CPU workers pin to
-# queue 1 only, so GPU-profile jobs can never land on a CPU-only box.
-if [ "$GPU_BACKEND" = "cpu" ]; then
-  export ENCORE_SETTINGS_POLL_QUEUE="${ENCORE_SETTINGS_POLL_QUEUE:-1}"
-  export ENCORE_SETTINGS_POLL_HIGHER_PRIO="${ENCORE_SETTINGS_POLL_HIGHER_PRIO:-false}"
-else
-  export ENCORE_SETTINGS_POLL_QUEUE="${ENCORE_SETTINGS_POLL_QUEUE:-1}"
-  export ENCORE_SETTINGS_POLL_HIGHER_PRIO="${ENCORE_SETTINGS_POLL_HIGHER_PRIO:-true}"
-fi
+# Backend-capability queues (see encorePriorities.ts): nvenc=0, vaapi=1,
+# cpu=2. Strict pinning is required — higher-prio polling can steal the other
+# GPU flavor's jobs.
+case "$GPU_BACKEND" in
+  nvenc) default_queue=0 ;;
+  vaapi) default_queue=1 ;;
+  *) default_queue=2 ;;
+esac
+export ENCORE_SETTINGS_POLL_QUEUE="${ENCORE_SETTINGS_POLL_QUEUE:-$default_queue}"
+export ENCORE_SETTINGS_POLL_HIGHER_PRIO="${ENCORE_SETTINGS_POLL_HIGHER_PRIO:-false}"
 export ENCORE_SETTINGS_WORKER_DRAIN_QUEUE="${ENCORE_SETTINGS_WORKER_DRAIN_QUEUE:-true}"
+
+# FFmpeg 8 requires hwupload's device bound explicitly; Encore global-params land before inputs.
+set --
+if [ "$GPU_BACKEND" = "vaapi" ]; then
+  set -- \
+    "--encore-settings.encoding.global-params[init_hw_device]=vaapi=va:$VAAPI_DEVICE" \
+    "--encore-settings.encoding.global-params[filter_hw_device]=va"
+fi
 
 echo "worker=$WORKER_ID backend=$GPU_BACKEND pollQueue=$ENCORE_SETTINGS_POLL_QUEUE higherPrio=$ENCORE_SETTINGS_POLL_HIGHER_PRIO" >&2
 
@@ -137,22 +145,39 @@ heartbeat_loop() {
   done
 }
 
+deregister_worker() {
+  [ -n "${VMP_WORKER_TOKEN:-}" ] || return 0
+  payload=$(jq -cn --arg workerId "$WORKER_ID" '{workerId:$workerId}') || return 0
+  curl -sf -m 3 -X POST "$SUPERVISOR_URL/api/workers/shutdown" \
+    -H "x-vmp-worker-token: $VMP_WORKER_TOKEN" -H 'content-type: application/json' \
+    -d "$payload" >/dev/null 2>&1 || true
+}
+
 WORKER_PID_FILE="${WORKER_PID_FILE:-/tmp/encore-worker.pid}"
 WORKER_OK_FILE="${WORKER_OK_FILE:-/tmp/encore-worker.ok}"
 # Drop a marker left by an earlier run before the first heartbeat.
 rm -f "$WORKER_OK_FILE"
 heartbeat_loop &
+heartbeat_pid=$!
 
 worker_pid=""
 forward_signal() {
-  [ -n "$worker_pid" ] && kill -TERM "$worker_pid" 2>/dev/null && wait "$worker_pid" 2>/dev/null
+  if [ -n "$heartbeat_pid" ]; then
+    kill -TERM "$heartbeat_pid" 2>/dev/null || true
+    wait "$heartbeat_pid" 2>/dev/null || true
+  fi
+  deregister_worker
+  if [ -n "$worker_pid" ]; then
+    kill -TERM "$worker_pid" 2>/dev/null || true
+    wait "$worker_pid" 2>/dev/null || true
+  fi
   exit 143
 }
 trap 'forward_signal' TERM INT
 
 while true; do
   set +e
-  "$ENCORE_BIN" &
+  "$ENCORE_BIN" "$@" &
   worker_pid=$!
   echo "$worker_pid" > "$WORKER_PID_FILE"
   wait "$worker_pid"

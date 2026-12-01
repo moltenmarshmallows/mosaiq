@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { access } from 'node:fs/promises';
-import { liveWorkerBackendCounts } from './workerRegistry.js';
+import { liveGpuWorkers } from './workerRegistry.js';
 
 export type GpuBackend = 'cpu' | 'vaapi' | 'nvenc';
 
@@ -120,18 +120,19 @@ export async function resolveSubmitBackend(): Promise<GpuBackend> {
   if (FORCE_GPU === 'vaapi') return 'vaapi';
   if (FORCE_GPU === 'cpu' || FORCE_GPU === 'none') return 'cpu';
 
-  const counts = await liveWorkerBackendCounts();
-  // shortcut: Encore exposes one GPU queue class — a vaapi-profile job pulled
-  // by an nvenc-only worker fails, so a mixed fleet cannot run GPU profiles
-  // safely. Fall back to CPU until dequeue can enforce backend compatibility.
-  if (counts.size > 1) {
-    process.stderr.write(
-      `[gpu-detect] mixed GPU fleet (${[...counts].map(([b, n]) => `${b}:${n}`).join(', ')}) — routing to CPU\n`,
-    );
-    return 'cpu';
+  const workers = await liveGpuWorkers();
+  if (workers.length === 0) return 'cpu';
+  let best: { backend: GpuBackend; speed: number } | null = null;
+  for (const worker of workers) {
+    const speed = worker.speedFactor ?? 0;
+    if (speed > 0 && (!best || speed > best.speed)) {
+      best = { backend: worker.gpuBackend, speed };
+    }
   }
-  const [backend] = counts.keys();
-  return backend ?? 'cpu';
+  if (best) return best.backend;
+  // Older workers have no benchmark; still use GPU, deterministically.
+  if (workers.some((w) => w.gpuBackend === 'nvenc')) return 'nvenc';
+  return 'vaapi';
 }
 
 export function gpuProfileSuffixFor(backend: GpuBackend): GpuEncodeConfig['profileSuffix'] {
