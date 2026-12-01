@@ -75,6 +75,8 @@ services:
   worker-nvidia:
     <<: *worker-common
     profiles: [nvidia]
+    depends_on:
+      - worker
     environment:
       <<: *worker-env
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
@@ -92,6 +94,8 @@ services:
   worker-vaapi:
     <<: *worker-common
     profiles: [vaapi]
+    depends_on:
+      - worker
     devices:
       - ${VAAPI_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128
     group_add:

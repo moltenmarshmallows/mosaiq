@@ -16,6 +16,9 @@ chmod +x "$TMP/encore-worker"
 # The worker respawns after the stub's clean exit; timeout simply stops that loop.
 ENCORE_ARGS_OUT="$TMP/args" \
 ENCORE_WORKER_BIN="$TMP/encore-worker" \
+VAAPI_DEVICE= \
+ENCORE_SETTINGS_POLL_QUEUE= \
+ENCORE_SETTINGS_POLL_HIGHER_PRIO= \
 VMP_FORCE_BACKEND=vaapi \
 VMP_SKIP_BENCHMARK=1 \
 VMP_WORKER_TOKEN= \

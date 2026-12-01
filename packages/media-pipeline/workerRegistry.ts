@@ -240,7 +240,7 @@ export async function liveGpuWorkers(): Promise<WorkerRecord[]> {
   // backend-specific profile could then route to a fleet that can't run it.
   const { workers, scanComplete } = await listWorkersDetailed();
   if (!scanComplete) return [];
-  return workers.filter((worker) => {
+  const pinned = workers.filter((worker) => {
     if (worker.gpuBackend === 'cpu') return false;
     // A worker polling higher queues can steal another backend's jobs. Only
     // exact queue pinning with higher-prio disabled is capability-safe.
@@ -249,6 +249,22 @@ export async function liveGpuWorkers(): Promise<WorkerRecord[]> {
       worker.pollHigherPrio === false
     );
   });
+  const pinnedIds = new Set(pinned.map((worker) => worker.workerId));
+  const unsafeQueues = new Set<number>();
+  for (const worker of workers) {
+    if (pinnedIds.has(worker.workerId)) continue;
+    // Records predate pollHigherPrio: GPU workers used to poll higher queues,
+    // CPU workers did not. They still share Redis even when excluded from the
+    // selectable set, so any GPU queue they can reach is unsafe to target.
+    const pollsHigher = worker.pollHigherPrio ?? worker.gpuBackend !== 'cpu';
+    for (const backend of ['nvenc', 'vaapi'] as const) {
+      const queue = ENCORE_BACKEND_QUEUE[backend];
+      if (worker.pollQueue === queue || (pollsHigher && worker.pollQueue > queue)) {
+        unsafeQueues.add(queue);
+      }
+    }
+  }
+  return pinned.filter((worker) => !unsafeQueues.has(worker.pollQueue));
 }
 
 /** Test helper — reset in-memory + redis client state. */
