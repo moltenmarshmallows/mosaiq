@@ -3589,10 +3589,18 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
     // Delete all objects under videos/{videoId}/ and thumbnails/{videoId}/
     // (paginated). Thumbnails live in a separate prefix, so without this they
     // would be orphaned forever.
+    const thumbRef = await db
+      .prepare(`SELECT 1 FROM videos WHERE id != ? AND thumbnail_url LIKE ? LIMIT 1`)
+      .bind(videoId, `%thumbnails/${videoId}/%`)
+      .first();
+    // A failed swap thumbnail-copy can leave another video's thumbnail_url
+    // pointing into this prefix — keep the files rather than break it.
+    const objectPrefixes = [`videos/${videoId}/`];
+    if (!thumbRef) objectPrefixes.push(`thumbnails/${videoId}/`);
     let deletedObjects = 0;
     const storage = getObjectStorage(env);
     if (storage?.listObjectsPage) {
-      for (const prefix of [`videos/${videoId}/`, `thumbnails/${videoId}/`]) {
+      for (const prefix of objectPrefixes) {
         let cursor: string | undefined;
         do {
           const listed = await storage.listObjectsPage({
