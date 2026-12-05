@@ -3266,7 +3266,7 @@ async function handleAdminVideoUpdate(request: any, env: any, ctx: any, corsHead
       return jsonResponse(
         {
           error:
-            'Cannot publish: processed media not found in R2. Upload and process the video first.',
+            'Cannot publish: processed media not found in storage. Upload and process the video first.',
           code: 'r2_missing',
         },
         422,
@@ -3818,7 +3818,7 @@ async function handleVideoSwap(request: any, env: any, corsHeaders: any) {
       return jsonResponse(
         {
           error:
-            'Cannot swap: processed media not found in R2. Upload and process the target draft first.',
+            'Cannot swap: processed media not found in storage. Upload and process the target draft first.',
           code: 'r2_missing',
         },
         422,

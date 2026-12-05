@@ -522,7 +522,7 @@
                             class="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"
                           ></div>
                         </div>
-                        <!-- R2 missing warning -->
+                        <!-- Missing media warning -->
                         <span
                           v-if="video.r2_exists === false"
                           class="absolute inset-0 flex items-center justify-center bg-red-900/60 text-white text-xs"
@@ -755,7 +755,7 @@
                         <span
                           v-if="video.r2_exists === false && !video.livestream_provider"
                           class="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 px-2 py-0.5 text-[10px] font-semibold"
-                          >⚠ R2 missing</span
+                          >⚠ Media missing</span
                         >
                       </div>
                     </td>
@@ -899,7 +899,7 @@
                         <button
                           class="px-2 py-1 text-xs rounded bg-red-600 hover:bg-red-700 text-white font-medium disabled:opacity-50"
                           :disabled="trashing[video.id] || statusUpdating[video.id]"
-                          :title="`Permanently delete ${video.title} from D1 and R2`"
+                          :title="`Permanently delete ${video.title} and all its data`"
                           @click="openConfirmModal(video, 'trash')"
                         >
                           {{ trashing[video.id] ? 'Deleting…' : 'Trash' }}
@@ -8605,7 +8605,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
       video,
       impactText:
         act === 'trash'
-          ? `This permanently removes ${video.title} from the database and deletes all files in R2 (videos/${video.id}/). This cannot be undone.`
+          ? `This permanently deletes ${video.title} — the video files and all related data, including view counts, watch progress, and analytics. This cannot be undone.`
           : `This will move ${video.title} back to draft status and remove it from published surfaces.`,
     };
   }
