@@ -3586,27 +3586,31 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
 
     const video = await db.prepare(`SELECT id FROM videos WHERE id = ?`).bind(videoId).first();
     if (!video) return jsonResponse({ error: 'Video not found' }, 404, corsHeaders);
-    // Delete all R2 objects under videos/{videoId}/ (paginated)
-    let deletedR2Objects = 0;
+    // Delete all objects under videos/{videoId}/ and thumbnails/{videoId}/
+    // (paginated). Thumbnails live in a separate prefix, so without this they
+    // would be orphaned forever.
+    let deletedObjects = 0;
     const storage = getObjectStorage(env);
     if (storage?.listObjectsPage) {
-      let cursor: string | undefined;
-      do {
-        const listed = await storage.listObjectsPage({
-          prefix: `videos/${videoId}/`,
-          ...(cursor ? { cursor } : {}),
-        });
-        const keys = listed.objects.map((obj) => obj.key);
-        if (keys.length > 0) {
-          if (storage.deleteObjects) {
-            await storage.deleteObjects(keys);
-          } else {
-            for (const key of keys) await storage.deleteObject(key);
+      for (const prefix of [`videos/${videoId}/`, `thumbnails/${videoId}/`]) {
+        let cursor: string | undefined;
+        do {
+          const listed = await storage.listObjectsPage({
+            prefix,
+            ...(cursor ? { cursor } : {}),
+          });
+          const keys = listed.objects.map((obj) => obj.key);
+          if (keys.length > 0) {
+            if (storage.deleteObjects) {
+              await storage.deleteObjects(keys);
+            } else {
+              for (const key of keys) await storage.deleteObject(key);
+            }
+            deletedObjects += keys.length;
           }
-          deletedR2Objects += keys.length;
-        }
-        cursor = listed.truncated ? listed.cursor : undefined;
-      } while (cursor);
+          cursor = listed.truncated ? listed.cursor : undefined;
+        } while (cursor);
+      }
     }
 
     // Evict the deleted ID from the persisted homepage featured-slots config so
@@ -3648,6 +3652,8 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
               .bind(videoId),
           ]
         : []),
+      // video_segment_events has no FK — without this, analytics rows orphan.
+      db.prepare(`DELETE FROM video_segment_events WHERE video_id = ?`).bind(videoId),
       db.prepare(`DELETE FROM videos WHERE id = ?`).bind(videoId),
     ]);
 
@@ -3660,7 +3666,7 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
       );
     }
 
-    return jsonResponse({ ok: true, deletedR2Objects }, 200, corsHeaders);
+    return jsonResponse({ ok: true, deletedObjects }, 200, corsHeaders);
   } catch (error) {
     console.error(`handleAdminVideoDelete [videoId:${videoId}]:`, error);
     return jsonResponse(

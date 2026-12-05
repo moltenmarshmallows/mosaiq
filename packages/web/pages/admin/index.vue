@@ -755,7 +755,7 @@
                         <span
                           v-if="video.r2_exists === false && !video.livestream_provider"
                           class="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 px-2 py-0.5 text-[10px] font-semibold"
-                          >⚠ Media missing</span
+                          >⚠ Processed media missing</span
                         >
                       </div>
                     </td>
