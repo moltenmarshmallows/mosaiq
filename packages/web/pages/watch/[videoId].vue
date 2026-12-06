@@ -338,7 +338,8 @@
               @mediaplayrequest.capture="handleMediaPlayRequest"
               @mediapauserequest.capture="handleMediaPauseRequest"
             >
-              <videojs-video
+              <hls-video
+                v-if="useHlsMediaElement"
                 ref="videoElement"
                 slot="media"
                 class="watch-media-element block w-full h-full"
@@ -350,7 +351,21 @@
                 @play="handleVideoPlay"
                 @pause="handleVideoPause"
                 @ended="handleVideoEnded"
-              ></videojs-video>
+              ></hls-video>
+              <video
+                v-else
+                ref="videoElement"
+                slot="media"
+                class="watch-media-element block w-full h-full"
+                playsinline
+                preload="auto"
+                @timeupdate="handleTimeUpdate"
+                @seeking="handleSeeking"
+                @seeked="handleSeeked"
+                @play="handleVideoPlay"
+                @pause="handleVideoPause"
+                @ended="handleVideoEnded"
+              ></video>
 
               <media-loading-indicator slot="centered-chrome"></media-loading-indicator>
 
@@ -1102,6 +1117,9 @@
   const { playbackRate, applyPlaybackRate, setPlaybackRate } = usePlaybackRate();
 
   const videoElement = ref<MediaLikeElement | null>(null);
+  // <hls-video> (MSE engine) only when the source is HLS and the browser can't
+  // play it natively — iOS Safari has no MSE, so it must use a plain <video>.
+  const useHlsMediaElement = ref(false);
   const mediaControllerRef = ref<FullscreenElement | null>(null);
   const mobileSettingsMenuRef = ref<HTMLElement | null>(null);
   const loading = ref(true);
@@ -1359,6 +1377,16 @@
       return false;
     }
   };
+
+  /** Safari (and iOS, which lacks MSE) plays m3u8 natively — no engine needed. */
+  const supportsNativeHls = (): boolean => {
+    if (import.meta.server) return false;
+    try {
+      return document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== '';
+    } catch {
+      return false;
+    }
+  };
   const formatDuration = (seconds: number) => {
     const total = Math.floor(seconds);
     const mins = Math.floor(total / 60);
@@ -1380,12 +1408,13 @@
     media: MediaLikeElement | null = videoElement.value,
   ): WebKitVideoElement | null => {
     if (!media || import.meta.server) return null;
+    if (media instanceof HTMLVideoElement) return media;
     if (media.nativeEl instanceof HTMLVideoElement) return media.nativeEl;
     const shadowVideo = media.shadowRoot?.querySelector('video');
     return shadowVideo instanceof HTMLVideoElement ? shadowVideo : null;
   };
 
-  /** Native <video> for seek/pause/time — reliable before videojs-video fully upgrades. */
+  /** Native <video> for seek/pause/time — the element itself or the shadow <video> inside <hls-video>. */
   const getPlaybackVideo = (
     media: MediaLikeElement | null = videoElement.value,
   ): WebKitVideoElement | null => getNativeVideoElement(media);
@@ -1439,11 +1468,6 @@
       native.pause();
       return;
     }
-    const el = media as (MediaLikeElement & { api?: { pause?: () => void } }) | null;
-    if (el?.api && typeof el.api.pause === 'function') {
-      el.api.pause();
-      return;
-    }
     if (media && typeof media.pause === 'function') media.pause();
   };
 
@@ -1451,11 +1475,6 @@
     const native = getPlaybackVideo(media);
     if (native) {
       await native.play().catch(() => {});
-      return;
-    }
-    const el = media as (MediaLikeElement & { api?: { play?: () => Promise<void> | void } }) | null;
-    if (el?.api && typeof el.api.play === 'function') {
-      await Promise.resolve(el.api.play()).catch(() => {});
       return;
     }
     if (media && typeof media.play === 'function') {
@@ -2402,7 +2421,7 @@
           ? videoData.value.video.progressiveUrl
           : null;
       const mediaUrl = playlistUrl || (progressiveUrl && canPlayProgressive(progressiveUrl) ? progressiveUrl : null);
-      // Warm cheapest rung + first segments while Video.js boots (and share Worker cache).
+      // Warm cheapest rung + first segments while the media element boots (and share Worker cache).
       if (playlistUrl && !rateLimited.value) {
         void import('~/utils/hlsStartupPrefetch')
           .then(({ prefetchHlsStartup }) =>
@@ -2640,20 +2659,31 @@
 
     ensureActive();
 
-    // Load the player bundle on demand (not on the homepage entry chunk).
-    const { ensureVideojsElementReady } = await import('~/lib/videojsBootstrap');
+    // Pick the media element for this source: <hls-video> runs m3u8 through its
+    // bundled MSE engine; a plain <video> covers progressive sources and native
+    // HLS (Safari/iOS, no MSE). Switching tags re-mounts the element, so flush a
+    // tick before reading the ref.
+    const progressiveSrc = videoData.value?.video?.progressiveUrl;
+    const isProgressiveSource =
+      typeof progressiveSrc === 'string' &&
+      progressiveSrc.length > 0 &&
+      playlistUrl.includes(progressiveSrc);
+    useHlsMediaElement.value = !isProgressiveSource && !supportsNativeHls();
+    await nextTick();
+
+    // Load the media-element bundle on demand (not on the homepage entry chunk).
+    const { ensurePlayerElementReady } = await import('~/lib/videojsBootstrap');
     ensureActive();
 
     const video = videoElement.value;
     if (!video) throw new Error(strings.videoElementUnavailable);
     ensureActive();
 
-    // Everything below reads the element's internals — the shadow <video> and, once we
-    // set src, its Video.js `api`. Registering the class is not enough: wait for this
-    // instance to be upgraded, connected, and to have built its player, or the load()
-    // that setting src triggers throws "this.api is undefined" and the player dies.
+    // Registration alone is not enough: an <hls-video> must be upgraded and have
+    // rendered its shadow <video> before src assignment and the native playback
+    // plumbing touch it.
     try {
-      await ensureVideojsElementReady(video, { signal });
+      await ensurePlayerElementReady(video, { signal });
     } catch (readinessError) {
       if (readinessError instanceof DOMException && readinessError.name === 'AbortError') {
         throw readinessError;
@@ -2762,8 +2792,9 @@
     video.muted = true;
     video.setAttribute('src', playlistUrl);
     video.setAttribute('preload', 'auto');
-    // videojs-video-element load() is async; await it so Video.js is initialized before play().
-    await (video as HTMLMediaElement & { load(): Promise<void> }).load();
+    // <hls-video>'s adapter starts the pipeline when src lands; only a native
+    // <video> needs the explicit load() nudge.
+    if (video instanceof HTMLVideoElement) video.load();
     configureNativeVideoFeatures(getNativeVideoElement(video));
     updateAirplayAvailability();
 
