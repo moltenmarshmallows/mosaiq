@@ -137,22 +137,36 @@ export async function handleVideoPipelineStatus(
 
   try {
     const db = getDb(env);
-    // Watchfolder jobs invent the videoId, so the row may not exist yet —
-    // the admin list would otherwise create it lazily on its next scan.
-    // Materialize the same draft shape here (idempotent).
-    const insert = await db
-      .prepare(
-        `INSERT OR IGNORE INTO videos (id, title, publish_status, upload_date, full_duration, preview_duration)
-         VALUES (?, 'Untitled upload', 'draft', CURRENT_TIMESTAMP, 0, 0)`,
-      )
-      .bind(videoId)
-      .run();
-    if ((insert.meta?.changes ?? 0) > 0) {
-      log({
-        service: 'pipeline',
-        event: 'video_registered_from_callback',
-        video_id: videoId,
-      });
+    const existing = await db.prepare('SELECT id FROM videos WHERE id = ?').bind(videoId).first();
+    if (!existing) {
+      // Watchfolder jobs invent the videoId, so the row may not exist yet —
+      // the admin list would otherwise create it lazily on its next scan.
+      // Register only when pipeline artifacts actually exist: a callback
+      // retrying after an admin delete must not resurrect a ghost row.
+      const probeStorage = getObjectStorage(env as unknown as StorageEnv);
+      if (probeStorage?.listObjectsPage) {
+        const probe = await probeStorage.listObjectsPage({
+          prefix: `videos/${videoId}/`,
+          limit: 1,
+        });
+        if (probe.objects.length === 0) {
+          return jsonResponse({ error: 'Video not found', code: 'not_found' }, 404, corsHeaders);
+        }
+      }
+      const insert = await db
+        .prepare(
+          `INSERT OR IGNORE INTO videos (id, title, publish_status, upload_date, full_duration, preview_duration)
+           VALUES (?, 'Untitled upload', 'draft', CURRENT_TIMESTAMP, 0, 0)`,
+        )
+        .bind(videoId)
+        .run();
+      if ((insert.meta?.changes ?? 0) > 0) {
+        log({
+          service: 'pipeline',
+          event: 'video_registered_from_callback',
+          video_id: videoId,
+        });
+      }
     }
 
     // HLS is live — the progressive raw source is no longer needed. Delete the
