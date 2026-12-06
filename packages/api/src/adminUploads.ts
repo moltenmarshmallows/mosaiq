@@ -446,7 +446,7 @@ async function deliverIngestWebhook(
         'X-VMP-Timestamp': ts,
       },
       body: rawBody,
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
