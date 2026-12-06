@@ -2668,12 +2668,23 @@
       typeof progressiveSrc === 'string' &&
       progressiveSrc.length > 0 &&
       playlistUrl.includes(progressiveSrc);
-    useHlsMediaElement.value = !isProgressiveSource && !supportsNativeHls();
-    await nextTick();
+    const wantsHls = !isProgressiveSource && !supportsNativeHls();
 
     // Load the media-element bundle on demand (not on the homepage entry chunk).
-    const { ensurePlayerElementReady } = await import('~/lib/videojsBootstrap');
+    const { ensurePlayerElementReady, registerPlayerMediaElements } = await import(
+      '~/lib/videojsBootstrap',
+    );
     ensureActive();
+
+    // Register <hls-video> BEFORE it mounts: listeners attached to the
+    // unupgraded element run the native addEventListener, and the upgrade path
+    // never re-bridges event types it did not see — template handlers and
+    // media-chrome's binding would all stay deaf.
+    if (wantsHls) await registerPlayerMediaElements();
+    ensureActive();
+
+    useHlsMediaElement.value = wantsHls;
+    await nextTick();
 
     const video = videoElement.value;
     if (!video) throw new Error(strings.videoElementUnavailable);

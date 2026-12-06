@@ -19,13 +19,63 @@ const READY_TIMEOUT_MS = 10_000;
 
 let registrationPromise: Promise<void> | null = null;
 
-/** Register `<hls-video>` (and its adapter stack) exactly once. */
+/**
+ * Register `<hls-video>` (and its adapter stack) exactly once. Resolves only
+ * once the tag is actually defined, so callers can safely mount the element.
+ */
 export function registerPlayerMediaElements(): Promise<void> {
   if (import.meta.server || typeof customElements === 'undefined') {
     return Promise.resolve();
   }
-  registrationPromise ??= import('@videojs/html/media/hls-video').then(() => undefined);
+  registrationPromise ??= import('@videojs/html/media/hls-video')
+    .then(() => customElements.whenDefined(HLS_ELEMENT))
+    .then(() => undefined);
   return registrationPromise;
+}
+
+/**
+ * Reject `promise` when `signal` fires or `deadline` passes — the wrapped
+ * promise keeps running, so shared work (element registration) survives a
+ * cancelled waiter.
+ */
+function bounded<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  deadline: number,
+  message: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Request aborted', 'AbortError'));
+    };
+    const timer = setTimeout(
+      () => {
+        cleanup();
+        reject(new Error(message));
+      },
+      Math.max(deadline - Date.now(), 0),
+    );
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (err) => {
+        cleanup();
+        reject(err);
+      },
+    );
+  });
 }
 
 /**
@@ -39,11 +89,16 @@ export async function ensurePlayerElementReady(
   { signal, timeoutMs = READY_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<void> {
   if (element.tagName.toLowerCase() !== HLS_ELEMENT) return;
-  await registerPlayerMediaElements();
-  if (typeof customElements !== 'undefined') {
-    await customElements.whenDefined(HLS_ELEMENT);
-  }
   const deadline = Date.now() + timeoutMs;
+  // Registration resolves only once the tag is defined; bound it by the same
+  // deadline and signal as the poll below so a wedged import or an abort
+  // cannot hang past timeoutMs.
+  await bounded(
+    registerPlayerMediaElements(),
+    signal,
+    deadline,
+    `<${HLS_ELEMENT}> was not registered in time`,
+  );
   for (;;) {
     if (signal?.aborted) throw new DOMException('Request aborted', 'AbortError');
     if (element.shadowRoot?.querySelector('video')) return;
