@@ -3595,7 +3595,11 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
       .first();
     // A failed swap thumbnail-copy can leave another video's thumbnail_url
     // pointing into this prefix — keep the files rather than break it.
-    const objectPrefixes = [`videos/${videoId}/`];
+    const objectPrefixes = [
+      `videos/${videoId}/`,
+      // Legacy uploads written with a double-slash packager prefix.
+      `videos//${videoId}/`,
+    ];
     if (!thumbRef) objectPrefixes.push(`thumbnails/${videoId}/`);
     let deletedObjects = 0;
     const storage = getObjectStorage(env);
