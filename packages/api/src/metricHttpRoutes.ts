@@ -59,8 +59,6 @@ const METRIC_HTTP_STATIC_ROUTES = new Set<string>([
   '/api/admin/promotions/codes',
   '/api/admin/push-analytics',
   '/api/admin/push/test',
-  '/api/admin/replication',
-  '/api/admin/replication/push',
   '/api/admin/rss/podcast-preview-rebuild',
   '/api/admin/rss/podcast-rebuild-webhook',
   '/api/admin/site-footer',

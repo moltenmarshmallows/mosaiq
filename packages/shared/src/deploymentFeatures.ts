@@ -24,7 +24,6 @@ export const DEPLOYMENT_FEATURE_IDS = [
   'rss_podcast',
   'rss_podcast_preview_mp3',
   'payments',
-  'deno_replication',
 ] as const;
 
 export type DeploymentFeatureId = (typeof DEPLOYMENT_FEATURE_IDS)[number];
@@ -103,11 +102,6 @@ export const DEPLOYMENT_FEATURE_CATALOG: DeploymentFeatureCatalogEntry[] = [
     id: 'payments',
     label: 'Payment gateways',
     description: 'Stripe and optional regional providers (GoPay, Comgate, Qerko legacy).',
-  },
-  {
-    id: 'deno_replication',
-    label: 'Deno Postgres replication',
-    description: 'api-node ingest failover controls in Admin → System.',
   },
 ];
 

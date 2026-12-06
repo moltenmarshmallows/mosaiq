@@ -36,7 +36,6 @@ const ROUTE_FEATURE_RULES: RouteFeatureRule[] = [
   { prefix: '/api/account/pricing', feature: 'payments' },
   { prefix: '/api/account/promotions', feature: 'payments' },
   { prefix: '/api/account/isic', feature: 'payments' },
-  { prefix: '/api/admin/replication', feature: 'deno_replication' },
   { prefix: '/api/offline', feature: 'pwa' },
   { prefix: '/api/downloads', feature: 'pwa' },
   { prefix: '/api/auth/pwa-push-login', feature: 'pwa' },
