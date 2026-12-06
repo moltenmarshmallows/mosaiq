@@ -91,33 +91,37 @@ describe('PostHog worker log helpers', () => {
     assert.equal(distinctId?.value.stringValue, 'user_1');
   });
 
-  it('flushPostHogLogs rejects redirects without following', async () => {
+  it('flushPostHogLogs does not follow redirects and still propagates fetch errors', async () => {
     let calls = 0;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mock.fn(async (_input, init) => {
       calls += 1;
-      assert.equal(init?.redirect, 'error');
-      // Worker fetch with redirect: "error" rejects before following Location.
-      throw new TypeError('redirect mode is "error"');
+      assert.equal(init?.redirect, 'manual');
+      if (calls === 2) throw new TypeError('network failure');
+      // Worker fetch with redirect: "manual" returns the 3xx unfollowed.
+      return new Response(null, { status: 302, headers: { Location: 'https://attacker.example/' } });
     });
 
-    try {
-      await assert.rejects(
-        () =>
-          flushPostHogLogs(
-            { POSTHOG_PROJECT_TOKEN: 'phc_test', POSTHOG_HOST: 'https://eu.i.posthog.com' },
-            [
-              {
-                service: 'worker',
-                event: 'request',
-                level: 'info',
-                ts: '2026-06-25T08:40:05.704Z',
-              },
-            ],
-          ),
-        (err: unknown) => err instanceof TypeError,
+    const flush = () =>
+      flushPostHogLogs(
+        { POSTHOG_PROJECT_TOKEN: 'phc_test', POSTHOG_HOST: 'https://eu.i.posthog.com' },
+        [
+          {
+            service: 'worker',
+            event: 'request',
+            level: 'info',
+            ts: '2026-06-25T08:40:05.704Z',
+          },
+        ],
       );
+
+    try {
+      // 302 is returned, not followed — one call, no throw.
+      await flush();
       assert.equal(calls, 1);
+      // Real fetch failures still propagate.
+      await assert.rejects(flush, (err: unknown) => err instanceof TypeError);
+      assert.equal(calls, 2);
     } finally {
       globalThis.fetch = originalFetch;
     }
