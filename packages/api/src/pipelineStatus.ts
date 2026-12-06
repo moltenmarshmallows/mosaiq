@@ -137,9 +137,22 @@ export async function handleVideoPipelineStatus(
 
   try {
     const db = getDb(env);
-    const existing = await db.prepare('SELECT id FROM videos WHERE id = ?').bind(videoId).first();
-    if (!existing) {
-      return jsonResponse({ error: 'Video not found', code: 'not_found' }, 404, corsHeaders);
+    // Watchfolder jobs invent the videoId, so the row may not exist yet —
+    // the admin list would otherwise create it lazily on its next scan.
+    // Materialize the same draft shape here (idempotent).
+    const insert = await db
+      .prepare(
+        `INSERT OR IGNORE INTO videos (id, title, publish_status, upload_date, full_duration, preview_duration)
+         VALUES (?, 'Untitled upload', 'draft', CURRENT_TIMESTAMP, 0, 0)`,
+      )
+      .bind(videoId)
+      .run();
+    if ((insert.meta?.changes ?? 0) > 0) {
+      log({
+        service: 'pipeline',
+        event: 'video_registered_from_callback',
+        video_id: videoId,
+      });
     }
 
     // HLS is live — the progressive raw source is no longer needed. Delete the
