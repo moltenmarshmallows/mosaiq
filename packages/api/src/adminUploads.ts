@@ -449,12 +449,17 @@ async function deliverIngestWebhook(
       redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      console.error('deliverIngestWebhook rejected:', res.status, body.slice(0, 300));
+    }
     return res.ok
       ? { delivered: true }
       : { delivered: false, code: 'ingest_rejected', status: res.status };
   } catch (err) {
     // Timeout ≠ non-acceptance — the supervisor may have ingested anyway.
     // Surface it as a failed delivery so the admin UI offers retry.
+    console.error('deliverIngestWebhook fetch failed:', ingestUrl, err);
     const timedOut = err instanceof Error && err.name === 'TimeoutError';
     return { delivered: false, code: timedOut ? 'ingest_timeout' : 'ingest_unreachable' };
   }
