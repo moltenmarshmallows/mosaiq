@@ -65,6 +65,14 @@ networks:
     external: true
 
 services:
+  watchtower:
+    image: beatkind/watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - WATCHTOWER_CLEANUP=true
+      - WATCHTOWER_POLL_INTERVAL=3600
   # CPU-only worker (no GPU device passed). Also the auto-detect fallback.
   worker:
     <<: *worker-common
