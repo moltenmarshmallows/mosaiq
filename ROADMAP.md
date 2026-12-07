@@ -43,6 +43,14 @@ Living checklist for humans and coding agents. **Architecture, auth, and runtime
 
 ## In progress
 
+### Video frame thumbnails (`video-frame-thumbnails`)
+
+**Issues:** [#1088](https://github.com/moltenmarshmallows/mosaiq/issues/1088)
+
+**Plan:** [docs/plans/video-frame-thumbnails.md](docs/plans/video-frame-thumbnails.md)
+
+- [ ] Pipeline-extracted frame candidates + admin frame picker MVP
+
 ### Checkout popup UX (`checkout-popup-ux`)
 
 **Issues:** [#712](https://github.com/tojemoc/vmp/issues/712)  

@@ -2,6 +2,7 @@
  * Encore + encore-packager queued pipeline (fast-lane vs full-ladder).
  */
 
+import type { ChildProcess } from 'node:child_process';
 import { spawn } from 'node:child_process';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -25,6 +26,7 @@ import {
 } from './packagingClient.js';
 import type { PackagingStage, PipelineMode, QueuedPipelineSubStage } from './pipelineMode.js';
 import { objectKey, uploadFileToStorage } from './storage.js';
+import { extractThumbnailCandidates } from './thumbnailCandidates.js';
 import { emitTtp, type TtpMilestone } from './ttpLog.js';
 
 export type QueuedPipelineContext = {
@@ -33,7 +35,9 @@ export type QueuedPipelineContext = {
   pipelineMode: PipelineMode;
   tmpDir: string;
   hasAudio: boolean;
+  durationSec?: number | null;
   isCancelled: () => boolean;
+  trackChild: (child: ChildProcess) => void;
   emitStage: (
     stage: PackagingStage,
     subStage: QueuedPipelineSubStage,
@@ -271,7 +275,10 @@ async function runPodcastSidecars(ctx: QueuedPipelineContext): Promise<void> {
   });
 }
 
-export async function runQueuedPipelineJob(ctx: QueuedPipelineContext): Promise<void> {
+async function runQueuedPipelineJobBody(
+  ctx: QueuedPipelineContext,
+  thumbnailCandidatesTask: Promise<number>,
+): Promise<void> {
   await checkEncoreHealth();
   const backend = await resolveSubmitBackend();
   await emitTtp(ctx.videoId, 'gpu_backend_detected', {
@@ -338,7 +345,7 @@ export async function runQueuedPipelineJob(ctx: QueuedPipelineContext): Promise<
       });
     });
 
-    await Promise.all([podcastTask, ladderTask]);
+    await Promise.all([podcastTask, ladderTask, thumbnailCandidatesTask]);
     return;
   }
 
@@ -361,5 +368,29 @@ export async function runQueuedPipelineJob(ctx: QueuedPipelineContext): Promise<
     pipelineMode: ctx.pipelineMode,
     renditionsOnR2: ['1080p', '720p', '480p'],
   });
-  await podcastTask;
+  await Promise.all([podcastTask, thumbnailCandidatesTask]);
+}
+
+export async function runQueuedPipelineJob(ctx: QueuedPipelineContext): Promise<void> {
+  const thumbnailAbort = new AbortController();
+  const thumbnailCandidatesTask = extractThumbnailCandidates({
+    videoId: ctx.videoId,
+    inputPath: ctx.inputPath,
+    tmpDir: ctx.tmpDir,
+    durationSec: ctx.durationSec,
+    isCancelled: ctx.isCancelled,
+    signal: thumbnailAbort.signal,
+    trackChild: ctx.trackChild,
+  }).catch((err) => {
+    const detail = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`[thumbnails] ${ctx.videoId}: candidate extraction skipped: ${detail}\n`);
+    return 0;
+  });
+
+  try {
+    await runQueuedPipelineJobBody(ctx, thumbnailCandidatesTask);
+  } finally {
+    thumbnailAbort.abort();
+    await thumbnailCandidatesTask;
+  }
 }

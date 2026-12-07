@@ -538,6 +538,15 @@
                         @blur="thumbInputFocused = null"
                         @change="(e) => handleThumbnailSelect(e, video)"
                       >
+                      <button
+                        v-if="!video.livestream_provider"
+                        type="button"
+                        class="mt-1 px-1.5 py-0.5 text-[11px] font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800"
+                        title="Choose a video frame as thumbnail"
+                        @click="openThumbnailFramePicker(video, $event)"
+                      >
+                        Frames
+                      </button>
                     </td>
                     <td class="py-3 pr-4 max-w-[12rem]">
                       <div v-if="editingTitle?.id === video.id" class="flex items-center gap-1">
@@ -3956,6 +3965,121 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
       </div>
     </div>
 
+    <!-- Video frame thumbnail picker -->
+    <div
+      v-if="thumbnailFramePickerState.open"
+      class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+      @click.self="thumbnailFramePicker.close"
+    >
+      <div
+        ref="thumbnailFrameDialogEl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Choose thumbnail frame"
+        tabindex="-1"
+        class="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 p-5"
+      >
+        <div class="flex items-start justify-between gap-4 mb-4">
+          <div>
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+              Choose a frame for «{{ thumbnailFramePickerState.title }}»
+            </h3>
+            <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              Frames appear after the encoder ingests the upload. Manual thumbnail upload remains
+              available.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="text-sm text-gray-600 dark:text-gray-300 hover:underline"
+            @click="thumbnailFramePicker.close"
+          >
+            Close
+          </button>
+        </div>
+
+        <div
+          v-if="thumbnailFramePickerState.loading"
+          class="py-10 flex items-center justify-center gap-3 text-sm text-gray-600 dark:text-gray-400"
+        >
+          <div
+            class="w-5 h-5 border-2 border-gray-300 dark:border-gray-600 border-t-blue-600 rounded-full animate-spin"
+          ></div>
+          Loading frame choices…
+        </div>
+
+        <div
+          v-else-if="
+            thumbnailFramePickerState.error && thumbnailFramePickerState.candidates.length === 0
+          "
+          class="py-6 text-center"
+        >
+          <p class="text-sm text-red-600 dark:text-red-400 mb-3">
+            {{ thumbnailFramePickerState.error }}
+          </p>
+          <button
+            type="button"
+            class="px-3 py-2 text-sm rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800"
+            @click="thumbnailFramePicker.refresh"
+          >
+            Try again
+          </button>
+        </div>
+
+        <div
+          v-else-if="thumbnailFramePickerState.candidates.length === 0"
+          class="py-8 text-center text-sm text-gray-600 dark:text-gray-400"
+        >
+          <p class="mb-3">No frame choices yet. The encoder may still be preparing this video.</p>
+          <button
+            type="button"
+            class="px-3 py-2 text-sm rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800"
+            @click="thumbnailFramePicker.refresh"
+          >
+            Refresh
+          </button>
+        </div>
+
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <button
+            v-for="candidate in thumbnailFramePickerState.candidates"
+            :key="candidate.key"
+            type="button"
+            class="text-left rounded-lg border border-gray-200 dark:border-gray-700 p-2 hover:border-blue-500 dark:hover:border-blue-500 disabled:opacity-60"
+            :disabled="thumbnailFramePickerState.selectingKey !== null"
+            @click="selectThumbnailFrame(candidate)"
+          >
+            <div class="aspect-video rounded overflow-hidden bg-gray-200 dark:bg-gray-800 mb-2">
+              <img
+                :src="candidate.url"
+                :alt="`Frame at ${formatFrameTime(candidate.timeSec)}`"
+                class="w-full h-full object-cover"
+                loading="lazy"
+              >
+            </div>
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-gray-900 dark:text-white font-medium">
+                {{ formatFrameTime(candidate.timeSec) }}
+              </span>
+              <span
+                v-if="thumbnailFramePickerState.selectingKey === candidate.key"
+                class="text-blue-600 dark:text-blue-400 text-xs"
+              >
+                Applying…
+              </span>
+            </div>
+          </button>
+        </div>
+
+        <p
+          v-if="thumbnailFramePickerState.error && thumbnailFramePickerState.candidates.length > 0"
+          class="text-sm text-red-600 dark:text-red-400 mt-3"
+        >
+          {{ thumbnailFramePickerState.error }}
+        </p>
+      </div>
+    </div>
+
     <div
       v-if="pickerOpen"
       class="fixed inset-0 z-40 bg-black/50 flex items-end sm:items-center justify-center p-4"
@@ -4016,6 +4140,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
 <script setup lang="ts">
   import { sanitizeVideoSlug } from '@vmp/shared';
   import { useAdminNewsletterPolling } from '~/composables/useAdminNewsletterPolling';
+  import {
+    type AdminThumbnailCandidate,
+    useAdminThumbnailCandidates,
+  } from '~/composables/useAdminThumbnailCandidates';
+  import { type AdminUploadProgress, useAdminVideoUpload } from '~/composables/useAdminVideoUpload';
   import type {
     HomepageLayoutBlock,
     HomepagePlacementResponse,
@@ -4028,7 +4157,6 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     layoutIncludesFeaturedRowBlock,
   } from '~/composables/useHomepageLayout';
   import { adminTableThumbUrl, sizeUrl } from '~/composables/useThumbnail';
-  import { useAdminVideoUpload, type AdminUploadProgress } from '~/composables/useAdminVideoUpload';
   import { renderMarkdownToHtml } from '~/utils/markdown';
 
   // ── Route guard ───────────────────────────────────────────────────────────────
@@ -5721,6 +5849,76 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   };
 
   const videoUpload = useAdminVideoUpload(config.public.apiUrl, authHeader, videoUploadProgress);
+  const thumbnailFramePicker = useAdminThumbnailCandidates(config.public.apiUrl, authHeader);
+  const thumbnailFramePickerState = thumbnailFramePicker.state;
+  const thumbnailFrameDialogEl = ref<HTMLElement | null>(null);
+  let thumbnailFramePickerTrigger: HTMLElement | null = null;
+
+  function thumbnailFrameFocusableElements(): HTMLElement[] {
+    const root = thumbnailFrameDialogEl.value;
+    if (!root) return [];
+    return [
+      ...root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((el) => el.getClientRects().length > 0);
+  }
+
+  function handleThumbnailFramePickerKeydown(event: KeyboardEvent): void {
+    if (!thumbnailFramePickerState.value.open) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      thumbnailFramePicker.close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = thumbnailFrameDialogEl.value;
+    if (!root) return;
+    const focusable = thumbnailFrameFocusableElements();
+    if (focusable.length === 0) {
+      event.preventDefault();
+      root.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !root.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && (active === first || active === root)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  watch(
+    () => thumbnailFramePickerState.value.open,
+    async (open, wasOpen, onCleanup) => {
+      if (open) {
+        await nextTick();
+        const root = thumbnailFrameDialogEl.value;
+        if (!root || !thumbnailFramePickerState.value.open) return;
+        (thumbnailFrameFocusableElements()[0] ?? root).focus();
+        document.addEventListener('keydown', handleThumbnailFramePickerKeydown, true);
+        onCleanup(() => {
+          document.removeEventListener('keydown', handleThumbnailFramePickerKeydown, true);
+        });
+        return;
+      }
+      if (!wasOpen) return;
+      await nextTick();
+      thumbnailFramePickerTrigger?.focus();
+      thumbnailFramePickerTrigger = null;
+    },
+  );
 
   const handleVideoUploadPick = async (event: Event) => {
     const input = event.target as HTMLInputElement;
@@ -8184,6 +8382,44 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     }
   }
 
+  function applyVideoThumbnail(videoId: string, cacheBustedUrl: string) {
+    const idx = uploads.value.findIndex((v) => v.id === videoId);
+    if (idx !== -1) {
+      const cur = uploads.value[idx]!;
+      uploads.value[idx] = { ...cur, thumbnail_url: cacheBustedUrl };
+    }
+    featuredSlots.value = featuredSlots.value.map((slot) =>
+      slot?.id === videoId ? { ...slot, thumbnail_url: cacheBustedUrl } : slot,
+    );
+  }
+
+  function openThumbnailFramePicker(video: Video, event?: MouseEvent) {
+    thumbnailFramePickerTrigger = (event?.currentTarget as HTMLElement | null) ?? null;
+    thumbnailFramePicker.open(video);
+  }
+
+  async function selectThumbnailFrame(candidate: AdminThumbnailCandidate) {
+    const current = thumbnailFramePickerState.value;
+    const videoId = current.videoId;
+    if (!videoId) return;
+    const thumbnails = await thumbnailFramePicker.select(candidate);
+    if (!thumbnails?.large) return;
+    applyVideoThumbnail(videoId, String(thumbnails.large));
+    const video = uploads.value.find((v) => v.id === videoId);
+    showToast('success', `Thumbnail updated for ${video?.title ?? current.title}.`);
+  }
+
+  function formatFrameTime(timeSec: number | null): string {
+    if (timeSec == null || !Number.isFinite(timeSec)) return 'Frame';
+    const total = Math.max(0, Math.round(timeSec));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${m}:${String(s).padStart(2, '0')}`;
+  }
+
   async function handleThumbnailSelect(event: Event, video: Video) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -8217,14 +8453,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
       // The API returns a versioned URL (?v=...) to force cache eviction across devices.
       if (data?.thumbnails?.large) {
         const cacheBustedUrl = String(data.thumbnails.large);
-        const idx = uploads.value.findIndex((v) => v.id === video.id);
-        if (idx !== -1) {
-          const cur = uploads.value[idx]!;
-          uploads.value[idx] = { ...cur, thumbnail_url: cacheBustedUrl };
-        }
-        featuredSlots.value = featuredSlots.value.map((slot) =>
-          slot?.id === video.id ? { ...slot, thumbnail_url: cacheBustedUrl } : slot,
-        );
+        applyVideoThumbnail(video.id, cacheBustedUrl);
         showToast('success', `Thumbnail updated for ${video.title}. Cache refreshed.`);
       } else {
         // If the API response is missing a thumbnail URL, keep the existing thumbnail as-is.

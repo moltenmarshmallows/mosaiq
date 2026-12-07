@@ -220,6 +220,8 @@ import { handleSiteFooterAdmin, handleSiteFooterPublic } from './siteFooter.js';
 import { handleSiteSettings } from './siteSettings.js';
 import { handleAdminSmokeAuth } from './smokeAuth.js';
 import {
+  handleThumbnailCandidateSelect,
+  handleThumbnailCandidatesList,
   handleThumbnailDelete,
   handleThumbnailUpload,
   THUMBNAIL_CACHE_CONTROL,
@@ -706,6 +708,18 @@ const workerHandler = {
               request.method === 'DELETE'
             ) {
               return handleThumbnailDelete(request, env, corsHeaders);
+            }
+            if (
+              url.pathname.match(/^\/api\/admin\/videos\/[^/]+\/thumbnail-candidates$/) &&
+              request.method === 'GET'
+            ) {
+              return handleThumbnailCandidatesList(request, env, corsHeaders);
+            }
+            if (
+              url.pathname.match(/^\/api\/admin\/videos\/[^/]+\/thumbnail-candidates\/select$/) &&
+              request.method === 'POST'
+            ) {
+              return handleThumbnailCandidateSelect(request, env, corsHeaders);
             }
             if (
               url.pathname.match(/^\/api\/admin\/videos\/[^/]+\/livestream$/) &&
