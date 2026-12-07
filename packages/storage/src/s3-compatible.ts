@@ -46,7 +46,6 @@ export interface S3CompatibleStorageOptions {
 function createDefaultRequestHandler(requestTimeoutMs?: number): FetchHttpHandler {
   return new FetchHttpHandler({
     requestTimeout: requestTimeoutMs ?? DEFAULT_S3_REQUEST_TIMEOUT_MS,
-    keepAlive: true,
   });
 }
 
