@@ -3,6 +3,7 @@
  */
 
 import type { ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { AGGREGATE_JOB_PATH_PREFIX, aggregateJobIdFor } from './encoreAggregate.js';
@@ -49,6 +50,17 @@ export type QueuedPipelineContext = {
   ) => Promise<void>;
 };
 
+async function run(cmd: string, args: string[], label: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: 'inherit', env: process.env });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${label} exited ${code}`));
+    });
+  });
+}
+
 async function uploadLocalFile(
   localFile: string,
   relativeKey: string,
@@ -61,13 +73,26 @@ async function findNewestAudio(outputDir: string): Promise<string> {
   const entries = await readdir(outputDir);
   let best: { path: string; mtimeMs: number } | null = null;
   for (const name of entries) {
-    if (!/\.(mp3|m4a|aac)$/i.test(name)) continue;
+    // Encore wraps AudioEncode output in an mp4 container even for libmp3lame.
+    if (!/\.(mp3|m4a|aac|mp4)$/i.test(name)) continue;
     const full = path.join(outputDir, name);
     const info = await stat(full);
     if (!best || info.mtimeMs > best.mtimeMs) best = { path: full, mtimeMs: info.mtimeMs };
   }
   if (!best) throw new Error(`No audio output in ${outputDir}`);
   return best.path;
+}
+
+/** Encore emits audio-only encodes as mp3-in-mp4 — remux to a real .mp3 file. */
+async function remuxToMp3(file: string): Promise<string> {
+  if (/\.mp3$/i.test(file)) return file;
+  const out = file.replace(/\.[^.]+$/, '.mp3');
+  await run(
+    'ffmpeg',
+    ['-hide_banner', '-y', '-i', file, '-vn', '-c:a', 'copy', '-f', 'mp3', out],
+    'remux to mp3',
+  );
+  return out;
 }
 
 function ladderSplitMode(): 'job' | 'renditions' {
@@ -213,7 +238,7 @@ async function runPodcastSidecars(ctx: QueuedPipelineContext): Promise<void> {
     priority: ENCORE_JOB_PRIORITY.PODCAST,
   });
   await waitForEncoreJob(podcastJobId, { isCancelled: ctx.isCancelled });
-  const podcastFile = await findNewestAudio(podcastOut);
+  const podcastFile = await remuxToMp3(await findNewestAudio(podcastOut));
   await uploadLocalFile(
     podcastFile,
     objectKey('videos', ctx.videoId, 'podcast.mp3'),
@@ -238,7 +263,7 @@ async function runPodcastSidecars(ctx: QueuedPipelineContext): Promise<void> {
     duration: previewSeconds,
   });
   await waitForEncoreJob(previewJobId, { isCancelled: ctx.isCancelled });
-  const previewFile = await findNewestAudio(previewOut);
+  const previewFile = await remuxToMp3(await findNewestAudio(previewOut));
   await uploadLocalFile(
     previewFile,
     objectKey('videos', ctx.videoId, 'podcast_preview.mp3'),
