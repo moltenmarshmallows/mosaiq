@@ -359,11 +359,13 @@ export async function handleAdminUploadIngest(request: Request, env: any, corsHe
   if (video?.status === 'processed') {
     return jsonResponse({ error: 'Video already processed', code: 'already_processed' }, 409, corsHeaders);
   }
-  // raw_source_key is set at session creation — verify the object actually
-  // committed before telling the pipeline to pull it.
-  const head = await storage?.headObject(key).catch(() => null);
-  if (!head?.size) {
-    return jsonResponse({ error: 'Upload not committed yet', code: 'not_committed' }, 409, corsHeaders);
+  // `processing` is commit evidence from /complete. Draft rows still need
+  // object verification before telling the pipeline to pull the source.
+  if (video?.status !== 'processing') {
+    const head = await storage?.headObject(key).catch(() => null);
+    if (!head?.size) {
+      return jsonResponse({ error: 'Upload not committed yet', code: 'not_committed' }, 409, corsHeaders);
+    }
   }
   const body = (await request.json().catch(() => null)) as { pipelineMode?: string } | null;
   const mode =

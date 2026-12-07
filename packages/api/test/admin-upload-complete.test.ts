@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
-import { handleAdminUploadComplete } from '../src/adminUploads.js';
+import { handleAdminUploadComplete, handleAdminUploadIngest } from '../src/adminUploads.js';
 import { createAccessToken } from '../src/auth.js';
 import { resetSettingsCacheForTests } from '../src/settingsStore.js';
 
@@ -136,6 +136,35 @@ async function completeRequest(storage: unknown, video: UploadVideoRow) {
   };
 }
 
+async function ingestRequest(storage: unknown, video: UploadVideoRow) {
+  const token = await createAccessToken(
+    { id: 'admin-1', email: 'admin@example.com', role: 'admin' },
+    JWT_SECRET,
+  );
+  const settings = new Map([
+    ['podcast_rebuild_webhook_url', 'https://supervisor.example.com/hook'],
+    ['podcast_rebuild_webhook_secret', 'supervisor-secret'],
+  ]);
+  const env = {
+    DB: fakeDb(video, settings),
+    STORAGE: storage,
+    JWT_SECRET,
+    VMP_API_BASE_URL: 'https://api.example.com',
+  };
+  const request = new Request(
+    `https://api.example.com/api/admin/videos/uploads/${VIDEO_ID}/ingest`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  const response = await handleAdminUploadIngest(request, env, {});
+  return {
+    response,
+    body: (await response.json()) as Record<string, unknown>,
+  };
+}
+
 describe('handleAdminUploadComplete', () => {
   afterEach(() => {
     mock.restoreAll();
@@ -256,5 +285,28 @@ describe('handleAdminUploadComplete', () => {
     assert.equal(response.status, 503);
     assert.equal(body.code, 'head_failed');
     assert.equal(db.updates.length, 0);
+  });
+
+  it('uses processing state as commit evidence for ingest retry when metadata is unreadable', async () => {
+    mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 200 }));
+    const storage = fakeStorage({ headError: s3Error('AccessDenied', 403) });
+    const video = { id: VIDEO_ID, raw_source_key: KEY, status: 'processing' };
+
+    const { response, body } = await ingestRequest(storage, video);
+
+    assert.equal(response.status, 200);
+    assert.equal(body.ok, true);
+    assert.deepEqual(storage.calls, []);
+  });
+
+  it('keeps object verification for ingest retry while the row is draft', async () => {
+    const storage = fakeStorage({});
+    const video = { id: VIDEO_ID, raw_source_key: KEY, status: 'draft' };
+
+    const { response, body } = await ingestRequest(storage, video);
+
+    assert.equal(response.status, 409);
+    assert.equal(body.code, 'not_committed');
+    assert.deepEqual(storage.calls, ['head']);
   });
 });
