@@ -794,6 +794,7 @@ async function processVideoBody(
       pipelineMode,
       tmpDir,
       hasAudio,
+      durationSec,
       isCancelled: () => isJobStopped(videoId),
       emitStage: (packagingStage, subStage, status, detail) => {
         const pipelineStage = packagingStageToPipelineStage(packagingStage, subStage);

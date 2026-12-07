@@ -1,58 +1,37 @@
 /**
- * packages/api/src/thumbnails.js
+ * Thumbnail upload, generated-frame selection, and delete handlers.
  *
- * Thumbnail upload and delete handlers for Step 7.
- *
- * R2 storage layout (same bucket as video assets, separate prefix):
- *   thumbnails/{videoId}/original.{ext}  — source file as uploaded (kept for re-processing)
- *   thumbnails/{videoId}/large.jpg       — 1280×720, quality 85
- *   thumbnails/{videoId}/medium.jpg      —  640×360, quality 82
- *   thumbnails/{videoId}/small.jpg       —  320×180, quality 80
+ * Object-storage layout (same bucket as video assets, separate prefix):
+ *   thumbnails/{videoId}/original.{ext}         — source file as uploaded/selected
+ *   thumbnails/{videoId}/large.jpg              — 1280×720, quality 85
+ *   thumbnails/{videoId}/medium.jpg             —  640×360, quality 82
+ *   thumbnails/{videoId}/small.jpg              —  320×180, quality 80
+ *   thumbnails/{videoId}/candidates/frame-N.jpg — pipeline-extracted choices
  *
  * The original is stored with its actual MIME type and extension (.jpg or .png).
  * The three resized variants are always stored as JPEG regardless of the source format.
- *
- * D1: videos.thumbnail_url is updated to point at the large.jpg variant via the
- * Worker asset proxy, e.g. https://<API>/api/assets/thumbnails/{videoId}/large.jpg.
- *
- * Image resizing uses OffscreenCanvas + createImageBitmap, both available in
- * Cloudflare Workers' Chromium runtime.  If either API is absent the upload
- * still succeeds — all four size keys are stored as the original file and a
- * warning is logged.  This is a known limitation noted below.
+ * D1 videos.thumbnail_url points at large.jpg through the Worker asset proxy.
  */
 
 import type { D1Database } from '@cloudflare/workers-types';
 import { requireRole } from './auth.js';
-import { getObjectStorage, type StorageEnv } from './objectStorage.js';
+import type { StorageEnv } from './objectStorage.js';
+import { getObjectStorage } from './objectStorage.js';
 import { buildPublicAssetUrl, type PublicAssetEnv } from './publicAssets.js';
+import {
+  storeThumbnailSource,
+  THUMBNAIL_CACHE_CONTROL,
+  type ThumbUrls,
+} from './thumbnailProcessing.js';
 
-// ── Constants ─────────────────────────────────────────────────────────────────
+export { THUMBNAIL_CACHE_CONTROL };
 
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
-
-const SIZES = [
-  { key: 'large', width: 1280, height: 720, quality: 85 },
-  { key: 'medium', width: 640, height: 360, quality: 82 },
-  { key: 'small', width: 320, height: 180, quality: 80 },
-];
-
-/** Edge-cache thumbnails aggressively; ?v= on URLs busts cache after re-upload. */
-export const THUMBNAIL_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-
-interface ThumbUrls {
-  original?: string;
-  large?: string;
-  medium?: string;
-  small?: string;
-  [key: string]: string | undefined;
-}
 
 interface Env extends StorageEnv, PublicAssetEnv {
   DB?: D1Database;
   video_subscription_db?: D1Database;
 }
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
 
 function jsonResponse(
   body: unknown | Record<string, unknown>,
@@ -71,86 +50,96 @@ function getDb(env: Env) {
   return db;
 }
 
-/**
- * Derive a safe file extension and content-type from the uploaded MIME type.
- * Falls back to '.img' / 'application/octet-stream' for anything unexpected
- * (the MIME validation gate above should prevent this path in practice).
- */
-function extensionForMime(mimeType: string) {
-  if (mimeType === 'image/jpeg') return { ext: 'jpg', contentType: 'image/jpeg' };
-  if (mimeType === 'image/png') return { ext: 'png', contentType: 'image/png' };
-  return { ext: 'img', contentType: 'application/octet-stream' };
-}
-
-/**
- * Resize an image buffer to targetWidth × targetHeight at the given JPEG quality.
- *
- * Known limitation: createImageBitmap / OffscreenCanvas may not be available in
- * all Cloudflare Worker runtime versions.  The caller should catch errors from
- * this function and fall back to storing the original bytes unchanged.
- *
- * @param {ArrayBuffer} sourceBuffer
- * @param {string}      sourceMime    — MIME type of the source bytes
- * @param {number}      targetWidth
- * @param {number}      targetHeight
- * @param {number}      quality  — integer 0–100; divided by 100 for the Canvas API
- * @returns {Promise<Blob>}
- */
-async function resizeImage(
-  sourceBuffer: ArrayBuffer,
-  sourceMime: string,
-  targetWidth: number,
-  targetHeight: number,
-  quality: number,
-) {
-  const blob = new Blob([sourceBuffer], { type: sourceMime });
-  const bitmap = await createImageBitmap(blob, {
-    resizeWidth: targetWidth,
-    resizeHeight: targetHeight,
-    resizeQuality: 'high',
-  });
-  const canvas = new OffscreenCanvas(targetWidth, targetHeight);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('2D canvas context is unavailable');
-  ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
-  // Sized variants are always output as JPEG regardless of the source format.
-  return canvas.convertToBlob({ type: 'image/jpeg', quality: quality / 100 });
-}
-
-// ── Handlers ──────────────────────────────────────────────────────────────────
-
-/**
- * POST /api/admin/videos/:id/thumbnail
- *
- * Accepts multipart/form-data with a single field "thumbnail" (JPEG or PNG,
- * max 10 MB).  Resizes to four variants, uploads all to R2, and updates D1.
- *
- * Returns:
- *   { ok: true, thumbnails: { original, large, medium, small } }
- */
-export async function handleThumbnailUpload(request: Request, env: Env, corsHeaders: HeadersInit) {
+async function requireThumbnailEditor(request: Request, env: Env, corsHeaders: HeadersInit) {
   try {
     await requireRole(request, env, 'editor', 'admin', 'super_admin');
   } catch {
     return jsonResponse({ error: 'Forbidden' }, 403, corsHeaders);
   }
+  return null;
+}
+
+type VideoIdPath = {
+  videoId: string | null;
+  invalidEncoding: boolean;
+};
+
+function decodedVideoId(match: RegExpMatchArray | null): VideoIdPath {
+  if (!match?.[1]) return { videoId: null, invalidEncoding: false };
+  try {
+    return { videoId: decodeURIComponent(match[1]), invalidEncoding: false };
+  } catch {
+    return { videoId: null, invalidEncoding: true };
+  }
+}
+
+function videoIdFromThumbnailPath(pathname: string): VideoIdPath {
+  return decodedVideoId(pathname.match(/^\/api\/admin\/videos\/([^/]+)\/thumbnail$/));
+}
+
+function videoIdFromCandidatesPath(pathname: string): VideoIdPath {
+  return decodedVideoId(pathname.match(/^\/api\/admin\/videos\/([^/]+)\/thumbnail-candidates$/));
+}
+
+function videoIdFromCandidateSelectPath(pathname: string): VideoIdPath {
+  return decodedVideoId(
+    pathname.match(/^\/api\/admin\/videos\/([^/]+)\/thumbnail-candidates\/select$/),
+  );
+}
+
+function videoIdFromPath(path: VideoIdPath, corsHeaders: HeadersInit) {
+  if (path.invalidEncoding) {
+    return { error: jsonResponse({ error: 'Invalid video id encoding.' }, 400, corsHeaders) };
+  }
+  if (!path.videoId) return { error: jsonResponse({ error: 'Not Found' }, 404, corsHeaders) };
+  return { videoId: path.videoId };
+}
+
+async function videoExists(env: Env, videoId: string): Promise<boolean> {
+  const existing = await getDb(env)
+    .prepare('SELECT id FROM videos WHERE id = ?')
+    .bind(videoId)
+    .first();
+  return Boolean(existing);
+}
+
+function isValidCandidateKey(videoId: string, key: string): boolean {
+  const prefix = `thumbnails/${videoId}/candidates/`;
+  if (!key.startsWith(prefix)) return false;
+  return /^frame-\d+\.jpg$/.test(key.slice(prefix.length));
+}
+
+async function objectBodyToArrayBuffer(body: ReadableStream | Uint8Array | ArrayBuffer) {
+  if (body instanceof ArrayBuffer) return body;
+  if (body instanceof Uint8Array) {
+    const copy = new Uint8Array(body.byteLength);
+    copy.set(body);
+    return copy.buffer;
+  }
+  return new Response(body).arrayBuffer();
+}
+
+/**
+ * POST /api/admin/videos/:id/thumbnail
+ *
+ * Accepts multipart/form-data with a single field "thumbnail" (JPEG or PNG,
+ * max 10 MB). Resizes to four variants, uploads all to object storage, and updates D1.
+ *
+ * Returns:
+ *   { ok: true, thumbnails: { original, large, medium, small } }
+ */
+export async function handleThumbnailUpload(request: Request, env: Env, corsHeaders: HeadersInit) {
+  const authError = await requireThumbnailEditor(request, env, corsHeaders);
+  if (authError) return authError;
 
   const url = new URL(request.url);
-  const match = url.pathname.match(/^\/api\/admin\/videos\/([^/]+)\/thumbnail$/);
-  if (!match) return jsonResponse({ error: 'Not Found' }, 404, corsHeaders);
-  let videoId: string;
-  try {
-    videoId = decodeURIComponent(match[1]!);
-  } catch {
-    return jsonResponse({ error: 'Invalid video id encoding.' }, 400, corsHeaders);
-  }
+  const path = videoIdFromPath(videoIdFromThumbnailPath(url.pathname), corsHeaders);
+  if (path.error) return path.error;
+  const videoId = path.videoId;
 
-  // ── Verify the video exists in D1 before doing any work ──────────────────
-  // This check must happen before reading the request body so we fail fast
-  // and never write orphaned R2 objects for a non-existent video.
-  const db = getDb(env);
-  const existing = await db.prepare('SELECT id FROM videos WHERE id = ?').bind(videoId).first();
-  if (!existing) {
+  // Verify the video exists before reading the body so we fail fast and never
+  // write orphaned objects for a non-existent video.
+  if (!(await videoExists(env, videoId))) {
     return jsonResponse({ error: 'Video not found.' }, 404, corsHeaders);
   }
 
@@ -189,133 +178,196 @@ export async function handleThumbnailUpload(request: Request, env: Env, corsHead
     return jsonResponse({ error: 'File too large. Maximum size is 10 MB.' }, 413, corsHeaders);
   }
 
-  // Change the URL on each upload so CDN/browser caches cannot serve stale images.
-  const cacheVersion = Date.now().toString();
+  const result = await storeThumbnailSource({
+    env,
+    videoId,
+    sourceBuffer,
+    sourceMime: file.type,
+  });
+  if (!result.ok) return jsonResponse({ error: result.error }, result.status, corsHeaders);
+  return jsonResponse({ ok: true, thumbnails: result.thumbnails }, 200, corsHeaders);
+}
 
-  // Derive the correct extension and content-type from the uploaded file's MIME type.
-  const { ext: origExt, contentType: origContentType } = extensionForMime(file.type);
-  const origKey = `thumbnails/${videoId}/original.${origExt}`;
+/**
+ * GET /api/admin/videos/:id/thumbnail-candidates
+ * Lists pipeline-extracted frame choices from the candidate manifest.
+ */
+export async function handleThumbnailCandidatesList(
+  request: Request,
+  env: Env,
+  corsHeaders: HeadersInit,
+) {
+  const authError = await requireThumbnailEditor(request, env, corsHeaders);
+  if (authError) return authError;
 
-  // Detect Canvas API availability once before the loop.
-  // Only when the APIs are absent do we fall back to storing original bytes for
-  // the sized variants.  Errors thrown by a present createImageBitmap (e.g. a
-  // corrupt or mislabeled image) are NOT capability failures — they propagate to
-  // the outer try/catch which cleans up any partial R2 writes.
-  const canResize =
-    typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function';
-  if (!canResize) {
-    console.warn(
-      '[thumbnails] OffscreenCanvas/createImageBitmap unavailable — storing original bytes for all size variants.',
-    );
+  const path = videoIdFromPath(
+    videoIdFromCandidatesPath(new URL(request.url).pathname),
+    corsHeaders,
+  );
+  if (path.error) return path.error;
+  const videoId = path.videoId;
+  if (!(await videoExists(env, videoId))) {
+    return jsonResponse({ error: 'Video not found.' }, 404, corsHeaders);
   }
 
-  // Track which object keys we write so we can clean them up on any failure.
-  const writtenKeys = [];
-  const thumbUrls: ThumbUrls = {};
   const storage = getObjectStorage(env);
   if (!storage) {
     return jsonResponse({ error: 'Object storage not configured' }, 503, corsHeaders);
   }
 
-  const assetUrl = (key: string) => {
-    const url = buildPublicAssetUrl(env, key, { v: cacheVersion });
-    if (!url) {
-      throw new Error('API_URL / API_PUBLIC_URL is required to mint public asset URLs');
-    }
-    return url;
-  };
-
   try {
-    // Store the original with its actual MIME type / extension.
-    await storage.putObject(origKey, sourceBuffer, {
-      contentType: origContentType,
-      cacheControl: THUMBNAIL_CACHE_CONTROL,
-    });
-    writtenKeys.push(origKey);
-    thumbUrls.original = assetUrl(origKey);
+    const manifestKey = `thumbnails/${videoId}/candidates/manifest.json`;
+    const object = await storage.getObject(manifestKey);
+    if (!object) return jsonResponse({ candidates: [] }, 200, corsHeaders);
 
-    // Resize to each size variant.
-    // When the Canvas API is unavailable the original bytes are stored instead
-    // (fallback), preserving the source MIME type in httpMetadata.
-    // When the Canvas API IS present but throws (decode error, corrupt image),
-    // the error propagates out of this try block so partial writes are cleaned up.
-    for (const { key, width, height, quality } of SIZES) {
-      let blob;
-      if (canResize) {
-        blob = await resizeImage(sourceBuffer, file.type, width, height, quality);
-      } else {
-        blob = new Blob([sourceBuffer], { type: file.type });
-      }
-
-      const variantKey = `thumbnails/${videoId}/${key}.jpg`;
-      await storage.putObject(variantKey, await blob.arrayBuffer(), {
-        contentType: blob.type || 'image/jpeg',
-        cacheControl: THUMBNAIL_CACHE_CONTROL,
-      });
-      writtenKeys.push(variantKey);
-      thumbUrls[key] = assetUrl(variantKey);
+    const text = await new Response(object.body as ReadableStream).text();
+    let manifest: {
+      videoId?: unknown;
+      generatedAt?: unknown;
+      candidates?: unknown;
+    };
+    try {
+      manifest = JSON.parse(text);
+    } catch {
+      return jsonResponse(
+        { error: 'Thumbnail candidate manifest is invalid', code: 'invalid_manifest' },
+        502,
+        corsHeaders,
+      );
+    }
+    if (manifest.videoId != null && manifest.videoId !== videoId) {
+      return jsonResponse(
+        { error: 'Thumbnail candidate manifest is invalid', code: 'invalid_manifest' },
+        502,
+        corsHeaders,
+      );
     }
 
-    // Update D1 to point at the large variant.
-    // Guard against zero affected rows (race: video deleted between SELECT and UPDATE).
-    const result = await db
-      .prepare('UPDATE videos SET thumbnail_url = ? WHERE id = ?')
-      .bind(thumbUrls.large, videoId)
-      .run();
+    const generatedAt = typeof manifest.generatedAt === 'string' ? manifest.generatedAt : null;
+    const parsedGeneratedAt = generatedAt ? Date.parse(generatedAt) : Number.NaN;
+    const cacheVersion = Number.isFinite(parsedGeneratedAt) ? String(parsedGeneratedAt) : '1';
+    const candidates = (Array.isArray(manifest.candidates) ? manifest.candidates : [])
+      .map((entry) => {
+        const candidate = entry as { index?: unknown; key?: unknown; timeSec?: unknown };
+        if (typeof candidate.key !== 'string' || !isValidCandidateKey(videoId, candidate.key)) {
+          return null;
+        }
+        const url = buildPublicAssetUrl(env, candidate.key, { v: cacheVersion });
+        if (!url) throw new Error('API_URL / API_PUBLIC_URL is required to mint candidate URLs');
+        return {
+          index: Number.isInteger(candidate.index) ? Number(candidate.index) : 0,
+          key: candidate.key,
+          timeSec: Number.isFinite(candidate.timeSec) ? Number(candidate.timeSec) : null,
+          url,
+        };
+      })
+      .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null)
+      .sort((a, b) => a.index - b.index);
 
-    const rowsChanged = Number(result.meta?.changes ?? 0);
-    if (rowsChanged === 0) {
-      if (storage.deleteObjects) {
-        await storage.deleteObjects(writtenKeys).catch(() => {});
-      } else {
-        await Promise.allSettled(writtenKeys.map((k) => storage.deleteObject(k)));
-      }
-      return jsonResponse({ error: 'Video not found or could not be updated.' }, 404, corsHeaders);
-    }
+    return jsonResponse({ generatedAt, candidates }, 200, corsHeaders);
   } catch (err) {
-    // Best-effort cleanup of any R2 objects written before the failure.
-    if (storage.deleteObjects) {
-      await storage.deleteObjects(writtenKeys).catch(() => {});
-    } else {
-      await Promise.allSettled(writtenKeys.map((k) => storage.deleteObject(k)));
-    }
-    console.error('[thumbnails] Upload failed, R2 cleanup attempted:', err);
-    return jsonResponse({ error: 'Failed to process thumbnail.' }, 500, corsHeaders);
+    console.error('[thumbnails] Candidate list failed:', err);
+    return jsonResponse(
+      { error: 'Failed to load thumbnail candidates', code: 'candidates_unavailable' },
+      502,
+      corsHeaders,
+    );
+  }
+}
+
+/**
+ * POST /api/admin/videos/:id/thumbnail-candidates/select
+ * Applies one pipeline-extracted frame through the normal thumbnail pipeline.
+ */
+export async function handleThumbnailCandidateSelect(
+  request: Request,
+  env: Env,
+  corsHeaders: HeadersInit,
+) {
+  const authError = await requireThumbnailEditor(request, env, corsHeaders);
+  if (authError) return authError;
+
+  const path = videoIdFromPath(
+    videoIdFromCandidateSelectPath(new URL(request.url).pathname),
+    corsHeaders,
+  );
+  if (path.error) return path.error;
+  const videoId = path.videoId;
+  if (!(await videoExists(env, videoId))) {
+    return jsonResponse({ error: 'Video not found.' }, 404, corsHeaders);
   }
 
-  return jsonResponse({ ok: true, thumbnails: thumbUrls }, 200, corsHeaders);
+  const body = (await request.json().catch(() => null)) as { key?: unknown } | null;
+  const key = typeof body?.key === 'string' ? body.key : '';
+  if (!isValidCandidateKey(videoId, key)) {
+    return jsonResponse({ error: 'Invalid thumbnail candidate key' }, 400, corsHeaders);
+  }
+
+  const storage = getObjectStorage(env);
+  if (!storage) {
+    return jsonResponse({ error: 'Object storage not configured' }, 503, corsHeaders);
+  }
+
+  let sourceBuffer: ArrayBuffer;
+  try {
+    const object = await storage.getObject(key);
+    if (!object) {
+      return jsonResponse(
+        { error: 'Thumbnail candidate not found', code: 'not_found' },
+        404,
+        corsHeaders,
+      );
+    }
+    sourceBuffer = await objectBodyToArrayBuffer(object.body);
+  } catch (err) {
+    console.error('[thumbnails] Candidate read failed:', err);
+    return jsonResponse(
+      { error: 'Failed to read thumbnail candidate', code: 'candidate_unavailable' },
+      502,
+      corsHeaders,
+    );
+  }
+
+  if (sourceBuffer.byteLength > MAX_BYTES) {
+    return jsonResponse(
+      { error: 'Frame image too large. Maximum size is 10 MB.' },
+      413,
+      corsHeaders,
+    );
+  }
+
+  const result = await storeThumbnailSource({
+    env,
+    videoId,
+    sourceBuffer,
+    sourceMime: 'image/jpeg',
+  });
+  if (!result.ok) return jsonResponse({ error: result.error }, result.status, corsHeaders);
+  return jsonResponse({ ok: true, thumbnails: result.thumbnails as ThumbUrls }, 200, corsHeaders);
 }
 
 /**
  * DELETE /api/admin/videos/:id/thumbnail
  *
- * Removes all R2 keys for the video's thumbnails and clears
- * videos.thumbnail_url in D1.
- *
+ * Removes the active thumbnail variants and clears videos.thumbnail_url in D1.
  * The original may have been stored as either .jpg or .png depending on the
- * source file's MIME type.  Both are attempted; R2 delete is a no-op for
- * keys that don't exist so this is always safe.
+ * source file's MIME type. Both are attempted; object deletion is a no-op for
+ * keys that do not exist. Candidate frames are intentionally kept so another
+ * frame can still be chosen.
  *
  * Returns: { ok: true }
  */
 export async function handleThumbnailDelete(request: Request, env: Env, corsHeaders: HeadersInit) {
-  try {
-    await requireRole(request, env, 'editor', 'admin', 'super_admin');
-  } catch {
-    return jsonResponse({ error: 'Forbidden' }, 403, corsHeaders);
-  }
+  const authError = await requireThumbnailEditor(request, env, corsHeaders);
+  if (authError) return authError;
 
-  const url = new URL(request.url);
-  const match = url.pathname.match(/^\/api\/admin\/videos\/([^/]+)\/thumbnail$/);
-  if (!match) return jsonResponse({ error: 'Not Found' }, 404, corsHeaders);
-  let videoId: string;
-  try {
-    videoId = decodeURIComponent(match[1]!);
-  } catch {
-    return jsonResponse({ error: 'Invalid video id encoding.' }, 400, corsHeaders);
-  }
+  const path = videoIdFromPath(
+    videoIdFromThumbnailPath(new URL(request.url).pathname),
+    corsHeaders,
+  );
+  if (path.error) return path.error;
+  const videoId = path.videoId;
 
-  const db = getDb(env);
   const storage = getObjectStorage(env);
   if (!storage) {
     return jsonResponse({ error: 'Object storage not configured' }, 503, corsHeaders);
@@ -335,7 +387,10 @@ export async function handleThumbnailDelete(request: Request, env: Env, corsHead
   }
 
   // Clear thumbnail_url in D1.
-  await db.prepare('UPDATE videos SET thumbnail_url = NULL WHERE id = ?').bind(videoId).run();
+  await getDb(env)
+    .prepare('UPDATE videos SET thumbnail_url = NULL WHERE id = ?')
+    .bind(videoId)
+    .run();
 
   return jsonResponse({ ok: true }, 200, corsHeaders);
 }
