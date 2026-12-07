@@ -244,35 +244,39 @@ export async function handleAdminUploadComplete(request: Request, env: any, cors
     );
   }
 
+  // `processing` is written only after a successful first completion, so it is
+  // commit evidence even when B2 cannot expose readable object metadata.
+  const alreadyCommitted = video?.status === 'processing';
   // Complete first. B2 can answer HEAD for a missing object with 403 when the
   // application key cannot list the bucket, so probing before completion both
   // blocked first completions and masked the real multipart error afterwards.
   let completeError: unknown = null;
-  try {
-    await storage.completeMultipartUpload(key, body.uploadId, parts);
-  } catch (err) {
-    completeError = err;
+  if (!alreadyCommitted) {
+    try {
+      await storage.completeMultipartUpload(key, body.uploadId, parts);
+    } catch (err) {
+      completeError = err;
+    }
   }
 
-  const headProbe = await probeUploadedObject(storage, key);
+  // A successful CompleteMultipartUpload is authoritative; probe only to
+  // disambiguate a completion error, not to re-prove an accepted commit.
+  const headProbe = completeError
+    ? await probeUploadedObject(storage, key)
+    : { head: null, error: null };
   const head = headProbe.head;
   if (completeError && !head?.size) {
     const { name, status } = storageErrorInfo(completeError);
     if (name === 'NoSuchUpload' || status === 404) {
       if (headProbe.error) {
-        const headError = storageErrorInfo(headProbe.error);
-        const missingObjectAccessDenied =
-          headError.status === 403 || headError.name === 'AccessDenied';
-        // B2 returns 403 for a missing object when the key cannot list the
-        // bucket. Other HEAD failures leave commit state unknown, so keep the
-        // session retryable instead of telling the client to start over.
-        if (!missingObjectAccessDenied) {
-          return jsonResponse(
-            { error: 'Could not confirm upload state; retry', code: 'head_failed' },
-            503,
-            corsHeaders,
-          );
-        }
+        // A failed probe cannot distinguish a committed object from a missing
+        // one — least of all B2's 403 for missing keys — so only a definitive
+        // empty probe below may retire the session.
+        return jsonResponse(
+          { error: 'Could not confirm upload state; retry', code: 'head_failed' },
+          503,
+          corsHeaders,
+        );
       }
       return jsonResponse(
         { error: 'Upload session expired; start a new upload', code: 'not_found' },

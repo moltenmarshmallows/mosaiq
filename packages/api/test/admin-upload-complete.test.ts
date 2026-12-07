@@ -153,7 +153,7 @@ describe('handleAdminUploadComplete', () => {
 
     assert.equal(response.status, 200);
     assert.equal(body.ok, true);
-    assert.deepEqual(storage.calls, ['complete', 'head']);
+    assert.deepEqual(storage.calls, ['complete']);
     assert.equal(db.updates.length, 1);
   });
 
@@ -218,6 +218,36 @@ describe('handleAdminUploadComplete', () => {
     const storage = fakeStorage({
       completeError: s3Error('NoSuchUpload', 404),
       headError: s3Error('ServiceUnavailable', 503),
+    });
+    const video = { id: VIDEO_ID, raw_source_key: KEY, status: 'draft' };
+
+    const { response, body, db } = await completeRequest(storage, video);
+
+    assert.equal(response.status, 503);
+    assert.equal(body.code, 'head_failed');
+    assert.equal(db.updates.length, 0);
+  });
+
+  it('uses recorded processing state as commit evidence when metadata is unreadable', async () => {
+    mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 200 }));
+    const storage = fakeStorage({
+      completeError: s3Error('NoSuchUpload', 404),
+      headError: s3Error('AccessDenied', 403),
+    });
+    const video = { id: VIDEO_ID, raw_source_key: KEY, status: 'processing' };
+
+    const { response, body, db } = await completeRequest(storage, video);
+
+    assert.equal(response.status, 200);
+    assert.equal(body.ok, true);
+    assert.deepEqual(storage.calls, []);
+    assert.equal(db.updates.length, 1);
+  });
+
+  it('keeps a draft retryable when a forbidden HEAD cannot prove the object missing', async () => {
+    const storage = fakeStorage({
+      completeError: s3Error('NoSuchUpload', 404),
+      headError: s3Error('AccessDenied', 403),
     });
     const video = { id: VIDEO_ID, raw_source_key: KEY, status: 'draft' };
 
