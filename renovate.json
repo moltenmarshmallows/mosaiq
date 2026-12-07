@@ -5,6 +5,17 @@
   ],
   "packageRules": [
     {
+      "description": "video.js v10 ships no player — a major bump once broke the watch page silently. Gate every video.js/@videojs major on human review.",
+      "matchPackageNames": [
+        "video.js",
+        "@videojs/*"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
       "groupName": "all non-major dependencies",
       "groupSlug": "all-minor-patch",
       "matchPackageNames": [

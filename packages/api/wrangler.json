@@ -41,20 +41,11 @@
   "queues": {
     "producers": [
       {
-        "binding": "vmp_replication_events",
-        "queue": "vmp-replication-events"
-      },
-      {
         "binding": "vmp_push_delivery",
         "queue": "vmp-push-delivery"
       }
     ],
     "consumers": [
-      {
-        "queue": "vmp-replication-events",
-        "max_batch_size": 100,
-        "max_batch_timeout": 10
-      },
       {
         "queue": "vmp-push-delivery",
         "max_batch_size": 50,
@@ -89,7 +80,7 @@
     }
   },
   "triggers": {
-    "crons": ["*/5 * * * *", "*/15 * * * *"]
+    "crons": ["*/5 * * * *"]
   },
   "flagship": [
     {
@@ -142,20 +133,11 @@
       "queues": {
         "producers": [
           {
-            "binding": "vmp_replication_events",
-            "queue": "vmp-replication-events"
-          },
-          {
             "binding": "vmp_push_delivery",
             "queue": "vmp-push-delivery"
           }
         ],
         "consumers": [
-          {
-            "queue": "vmp-replication-events",
-            "max_batch_size": 100,
-            "max_batch_timeout": 10
-          },
           {
             "queue": "vmp-push-delivery",
             "max_batch_size": 50,
@@ -181,7 +163,7 @@
         }
       },
       "triggers": {
-        "crons": ["*/5 * * * *", "*/15 * * * *"]
+        "crons": ["*/5 * * * *"]
       },
       "flagship": [
         {

@@ -206,12 +206,6 @@ import {
   WATCH_VIEW_HEADER,
 } from './rateLimit.js';
 import { handleVideoRecommendations } from './recommendations.js';
-import {
-  enqueueReplicationBatch,
-  handleAdminReplicationPush,
-  handleAdminReplicationSettings,
-  handleReplicationQueue,
-} from './replication.js';
 import { isLocalVideoProxyUrl } from './requestPublicOrigin.js';
 import { isAdministrativeRole, isContentEditorRole, mayAccessNonPublicVideo } from './roles.js';
 import { maybeBlockDeploymentFeatureRoute } from './routeFeatureGuard.js';
@@ -836,15 +830,6 @@ const workerHandler = {
             ) {
               return handleAdminSystemFeatures(request, env, corsHeaders);
             }
-            if (url.pathname === '/api/admin/replication/push' && request.method === 'POST') {
-              return handleAdminReplicationPush(request, env, corsHeaders);
-            }
-            if (
-              url.pathname === '/api/admin/replication' &&
-              ['GET', 'PATCH'].includes(request.method)
-            ) {
-              return handleAdminReplicationSettings(request, env, corsHeaders);
-            }
             {
               const templateById = url.pathname.match(
                 /^\/api\/admin\/newsletter\/templates\/([^/]+)$/,
@@ -1263,55 +1248,42 @@ const workerHandler = {
     });
   },
 
-  async scheduled(event: any, env: any, ctx: ExecutionContext) {
+  async scheduled(_event: any, env: any, ctx: ExecutionContext) {
     return runWithDatadogLogContext(env, ctx, async () => {
-      const cron = String(event?.cron ?? '*/5 * * * *');
-      const runReplication = cron === '*/15 * * * *';
-
-      if (!runReplication) {
-        try {
-          await ensureD1RequiredSchema(getDb(env));
-        } catch (err) {
-          console.error('D1 required schema ensure failed:', err);
-        }
-        // Comgate renewals run on @vmp/billing scheduled handler.
-        try {
-          await runScheduledPublishJobs(env);
-          await syncScheduledPublishHint(env);
-        } catch (err) {
-          console.error('Scheduled publish sweep failed:', err);
-        }
-        try {
-          await ensurePushTierDefaultSettings(env);
-          await enqueueOverduePushDeliveries(env);
-          await syncPushEngagementProfiles(env);
-          await finalizeStalePushWatchSessions(env);
-        } catch (err) {
-          console.error('Push engagement sweep failed:', err);
-        }
-        try {
-          await processNewsletterBrevoReconcileQueue(env);
-        } catch (err) {
-          console.error('Newsletter Brevo reconcile sweep failed:', err);
-        }
-        try {
-          await processAccountDeletionJobs(env);
-        } catch (err) {
-          console.error('Account deletion sweep failed:', err);
-        }
-        try {
-          await sweepOrphanedRawSources(env);
-        } catch (err) {
-          console.error('Raw source cleanup sweep failed:', err);
-        }
+      try {
+        await ensureD1RequiredSchema(getDb(env));
+      } catch (err) {
+        console.error('D1 required schema ensure failed:', err);
       }
-
-      if (runReplication) {
-        try {
-          await enqueueReplicationBatch(env);
-        } catch (err) {
-          console.error('Replication enqueue sweep failed:', err);
-        }
+      // Comgate renewals run on @vmp/billing scheduled handler.
+      try {
+        await runScheduledPublishJobs(env);
+        await syncScheduledPublishHint(env);
+      } catch (err) {
+        console.error('Scheduled publish sweep failed:', err);
+      }
+      try {
+        await ensurePushTierDefaultSettings(env);
+        await enqueueOverduePushDeliveries(env);
+        await syncPushEngagementProfiles(env);
+        await finalizeStalePushWatchSessions(env);
+      } catch (err) {
+        console.error('Push engagement sweep failed:', err);
+      }
+      try {
+        await processNewsletterBrevoReconcileQueue(env);
+      } catch (err) {
+        console.error('Newsletter Brevo reconcile sweep failed:', err);
+      }
+      try {
+        await processAccountDeletionJobs(env);
+      } catch (err) {
+        console.error('Account deletion sweep failed:', err);
+      }
+      try {
+        await sweepOrphanedRawSources(env);
+      } catch (err) {
+        console.error('Raw source cleanup sweep failed:', err);
       }
     });
   },
@@ -1321,9 +1293,7 @@ const workerHandler = {
       const queueName = String(batch?.queue ?? '');
       if (queueName.includes('push-delivery')) {
         await handlePushDeliveryQueue(batch, env);
-        return;
       }
-      await handleReplicationQueue(batch, env);
     });
   },
 };
