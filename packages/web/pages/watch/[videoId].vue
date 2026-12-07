@@ -2595,16 +2595,14 @@
       const player = track(
         new watch.Player({
           origin: connection.origin,
-          probe: connection.probe,
           name: moq.Path.from(moqBroadcast),
           enabled: true,
-          announced: reload,
-          canvas,
+          follow: reload,
           paused,
-          volume,
-          muted,
-          visible: 'always',
           delay: 'auto',
+          video: { canvas, visible: 'always' },
+          audio: { volume, muted },
+          viewer: { viewers: connection.viewers },
         }),
       );
 
