@@ -22,15 +22,27 @@ let registrationPromise: Promise<void> | null = null;
 /**
  * Register `<hls-video>` (and its adapter stack) exactly once. Resolves only
  * once the tag is actually defined, so callers can safely mount the element.
+ * Pass `signal`/`timeoutMs` to bound THIS wait — the shared registration
+ * promise keeps running for other callers.
  */
-export function registerPlayerMediaElements(): Promise<void> {
+export function registerPlayerMediaElements(
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<void> {
   if (import.meta.server || typeof customElements === 'undefined') {
     return Promise.resolve();
   }
   registrationPromise ??= import('@videojs/html/media/hls-video')
     .then(() => customElements.whenDefined(HLS_ELEMENT))
     .then(() => undefined);
-  return registrationPromise;
+  if (!options.signal && options.timeoutMs === undefined) {
+    return registrationPromise;
+  }
+  return bounded(
+    registrationPromise,
+    options.signal,
+    Date.now() + (options.timeoutMs ?? READY_TIMEOUT_MS),
+    `<${HLS_ELEMENT}> was not registered in time`,
+  );
 }
 
 /**

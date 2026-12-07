@@ -2679,8 +2679,9 @@
     // Register <hls-video> BEFORE it mounts: listeners attached to the
     // unupgraded element run the native addEventListener, and the upgrade path
     // never re-bridges event types it did not see — template handlers and
-    // media-chrome's binding would all stay deaf.
-    if (wantsHls) await registerPlayerMediaElements();
+    // media-chrome's binding would all stay deaf. Bound this wait by the init
+    // signal and the readiness deadline; the shared registration keeps running.
+    if (wantsHls) await registerPlayerMediaElements({ signal });
     ensureActive();
 
     useHlsMediaElement.value = wantsHls;
@@ -2708,7 +2709,11 @@
     teardownVideoListeners();
     ensureActive();
 
+    // loadedmetadata for THIS source — the listener below is attached before
+    // src assignment, so a fire can only belong to the newly assigned source.
+    let sourceMetadataLoaded = false;
     handleLoadedMetadata = () => {
+      sourceMetadataLoaded = true;
       if (!isCurrentInvocation()) return;
       applyPendingResume();
       // Progressive MP4 path: D1 often has full_duration=0 while the raw file
@@ -2809,9 +2814,13 @@
     configureNativeVideoFeatures(getNativeVideoElement(video));
     updateAirplayAvailability();
 
-    // Check if video is already ready to avoid hanging on canplay
-    if (video.readyState >= 3) {
-      // HAVE_FUTURE_DATA or HAVE_ENOUGH_DATA
+    // Check if video is already ready to avoid hanging on canplay — but only
+    // when readyState describes the NEW source: <hls-video>'s engine swaps the
+    // inner media asynchronously after src lands, so a stale readyState from a
+    // previously loaded source must not skip the wait (or consume the pending
+    // resume position against the old source's timeline).
+    if (video.readyState >= 3 && sourceMetadataLoaded) {
+      // HAVE_FUTURE_DATA or HAVE_ENOUGH_DATA on the newly assigned source.
       // Already ready, no need to wait
     } else {
       await new Promise<void>((resolve, reject) => {
