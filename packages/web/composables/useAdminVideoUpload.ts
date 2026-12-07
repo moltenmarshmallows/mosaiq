@@ -276,6 +276,9 @@ export function useAdminVideoUpload(
         // transient/uncertain outcomes keep the saved parts for resume.
         const e = err as Error & { status?: number; code?: string };
         if (e.status === 404 || e.code === 'not_found') clearSession(file);
+        // Storage rejected the saved parts list — the session is poisoned and
+        // every retry re-fails; drop it so the next pick starts a fresh upload.
+        if (e.code === 'invalid_parts') clearSession(file);
         // Upload committed, only the encoder notification failed — that is a
         // done-state with a retryable ingest, not an upload error.
         if (e.status === 502 && typeof e.code === 'string' && e.code.startsWith('ingest_')) {
