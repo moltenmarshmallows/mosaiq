@@ -37,13 +37,13 @@ export function thumbnailCandidateTimesSec(durationSec: number | null | undefine
 
 type FfmpegLifecycleOptions = {
   signal?: AbortSignal;
-  trackChild?: (child: ChildProcess) => void;
+  trackChild: (child: ChildProcess) => void;
 };
 
-async function runFfmpeg(args: string[], options: FfmpegLifecycleOptions = {}): Promise<void> {
+async function runFfmpeg(args: string[], options: FfmpegLifecycleOptions): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    options.trackChild?.(child);
+    options.trackChild(child);
     let stderr = '';
     const cancel = () => {
       if (child.exitCode == null && child.signalCode == null) {
@@ -84,7 +84,7 @@ export async function extractThumbnailCandidates(options: {
   durationSec: number | null | undefined;
   isCancelled: () => boolean;
   signal?: AbortSignal;
-  trackChild?: (child: ChildProcess) => void;
+  trackChild: (child: ChildProcess) => void;
 }): Promise<number> {
   const isCancelled = () => options.isCancelled() || options.signal?.aborted === true;
   const outDir = path.join(options.tmpDir, 'thumbnail-candidates');
@@ -117,7 +117,7 @@ export async function extractThumbnailCandidates(options: {
         ],
         {
           ...(options.signal !== undefined ? { signal: options.signal } : {}),
-          ...(options.trackChild !== undefined ? { trackChild: options.trackChild } : {}),
+          trackChild: options.trackChild,
         },
       );
       if (isCancelled()) return 0;
