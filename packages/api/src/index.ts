@@ -101,6 +101,7 @@ import { applySessionBookmark, getDb, getReadSession } from './d1Session.js';
 import { handleAdminDeploymentFeatures } from './deploymentFeaturesAdmin.js';
 import { handlePublicDeploymentFeatures } from './deploymentFeaturesPublic.js';
 import { ensureD1RequiredSchema } from './ensureD1RequiredSchema.js';
+import { logD1SchemaEnsureFailureOnce } from './ensureD1RequiredSchemaCore.js';
 import { handlePersonalFeed, handlePublicFeed } from './feed.js';
 import {
   collectPlacementVideoIds,
@@ -1267,7 +1268,7 @@ const workerHandler = {
       try {
         await ensureD1RequiredSchema(getDb(env));
       } catch (err) {
-        console.error('D1 required schema ensure failed:', err);
+        logD1SchemaEnsureFailureOnce(err);
       }
       // Comgate renewals run on @vmp/billing scheduled handler.
       try {

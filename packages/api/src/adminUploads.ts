@@ -16,7 +16,7 @@
  * upload still completes (raw file stays playable) but nothing encodes.
  */
 
-import type { ObjectStorageProvider } from '@vmp/storage/worker';
+import type { ObjectMetadata, ObjectStorageProvider } from '@vmp/storage/worker';
 import { requireRole } from './auth.js';
 import { getObjectStorage } from './objectStorage.js';
 import { hmacSha256Hex } from './rssPodcastAdmin.js';
@@ -81,6 +81,28 @@ const PART_ERRORS = new Set([
   'MalformedXML',
   'InvalidRequest',
 ]);
+
+function storageErrorInfo(err: unknown) {
+  return {
+    name: (err as { name?: string })?.name ?? '',
+    status: (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode,
+  };
+}
+
+async function probeUploadedObject(
+  storage: MultipartStorage,
+  key: string,
+): Promise<{ head: ObjectMetadata | null; error: unknown | null }> {
+  try {
+    return { head: await storage.headObject(key), error: null };
+  } catch (err) {
+    const { name, status } = storageErrorInfo(err);
+    // HEAD is only metadata/disambiguation here. A forbidden or transient probe
+    // must not undo an accepted CompleteMultipartUpload or hide its real error.
+    console.warn('headObject while completing upload failed:', name, status);
+    return { head: null, error: err };
+  }
+}
 
 async function getVideoUploadState(env: any, videoId: string) {
   const row = (await getDb(env)
@@ -222,48 +244,66 @@ export async function handleAdminUploadComplete(request: Request, env: any, cors
     );
   }
 
-  let head = await storage.headObject(key);
-  if (!head?.size) {
-    try {
-      await storage.completeMultipartUpload(key, body.uploadId, parts);
-    } catch (err) {
-      // Retry after a committed upload → NoSuchUpload. Re-check the object and
-      // continue if B2 already committed it; an expired session with no object
-      // is a clean 'start over' signal, not a 500.
-      head = await storage.headObject(key);
-      if (!head?.size) {
-        const name = (err as { name?: string })?.name ?? '';
-        const status =
-          (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
-        if (name === 'NoSuchUpload' || status === 404) {
-          return jsonResponse(
-            { error: 'Upload session expired; start a new upload', code: 'not_found' },
-            404,
-            corsHeaders,
-          );
-        }
-        // Log the real storage error — the generic 500/capture path drops the
-        // B2 code, which is the only signal for an unfinished/corrupt upload.
-        console.error('completeMultipartUpload failed:', name, status, err);
-        // Client-fixable rejections (unfinished upload, missing/unsorted parts)
-        // name the real cause instead of collapsing to internal_error.
-        if (PART_ERRORS.has(name)) {
-          return jsonResponse(
-            {
-              error: `Storage rejected the upload parts (${name}); finish or restart the upload`,
-              code: 'invalid_parts',
-            },
-            400,
-            corsHeaders,
-          );
-        }
-        throw err;
-      }
-    }
-    head = head ?? (await storage.headObject(key));
+  // Complete first. B2 can answer HEAD for a missing object with 403 when the
+  // application key cannot list the bucket, so probing before completion both
+  // blocked first completions and masked the real multipart error afterwards.
+  let completeError: unknown = null;
+  try {
+    await storage.completeMultipartUpload(key, body.uploadId, parts);
+  } catch (err) {
+    completeError = err;
   }
-  if (!head?.size) {
-    return jsonResponse({ error: 'Uploaded object missing after complete' }, 502, corsHeaders);
+
+  const headProbe = await probeUploadedObject(storage, key);
+  const head = headProbe.head;
+  if (completeError && !head?.size) {
+    const { name, status } = storageErrorInfo(completeError);
+    if (name === 'NoSuchUpload' || status === 404) {
+      if (headProbe.error) {
+        const headError = storageErrorInfo(headProbe.error);
+        const missingObjectAccessDenied =
+          headError.status === 403 || headError.name === 'AccessDenied';
+        // B2 returns 403 for a missing object when the key cannot list the
+        // bucket. Other HEAD failures leave commit state unknown, so keep the
+        // session retryable instead of telling the client to start over.
+        if (!missingObjectAccessDenied) {
+          return jsonResponse(
+            { error: 'Could not confirm upload state; retry', code: 'head_failed' },
+            503,
+            corsHeaders,
+          );
+        }
+      }
+      return jsonResponse(
+        { error: 'Upload session expired; start a new upload', code: 'not_found' },
+        404,
+        corsHeaders,
+      );
+    }
+    // Log the real storage error — the generic 500/capture path drops the
+    // B2 code, which is the only signal for an unfinished/corrupt upload.
+    console.error('completeMultipartUpload failed:', name, status, completeError);
+    // Client-fixable rejections (unfinished upload, missing/unsorted parts)
+    // name the real cause instead of collapsing to internal_error.
+    if (PART_ERRORS.has(name)) {
+      return jsonResponse(
+        {
+          error: `Storage rejected the upload parts (${name}); finish or restart the upload`,
+          code: 'invalid_parts',
+        },
+        400,
+        corsHeaders,
+      );
+    }
+    throw completeError;
+  }
+  if (completeError) {
+    const { name, status } = storageErrorInfo(completeError);
+    console.warn(
+      'completeMultipartUpload errored after the object committed; continuing:',
+      name,
+      status,
+    );
   }
 
   // An omitted mode keeps the one stored at upload creation — a bodyless
@@ -290,9 +330,11 @@ export async function handleAdminUploadComplete(request: Request, env: any, cors
     {
       ok: ingest.delivered,
       videoId,
-      bytes: head.size,
+      bytes: head?.size ?? null,
       ingest,
-      ...(ingest.delivered ? {} : { error: 'Ingest delivery failed', code: ingest.code ?? 'ingest_failed' }),
+      ...(ingest.delivered
+        ? {}
+        : { error: 'Ingest delivery failed', code: ingest.code ?? 'ingest_failed' }),
     },
     ingest.delivered ? 200 : 502,
     corsHeaders,
