@@ -2806,6 +2806,11 @@
     autoplayMuting.value = true;
     ensureActive();
     video.muted = true;
+    // Source identity before reassignment: an unchanged src on <hls-video>
+    // never fires attributeChangedCallback, so the engine keeps the loaded
+    // source — readyState then legitimately describes it and no new
+    // loadedmetadata/canplay will arrive.
+    const previousSrc = video.getAttribute('src');
     video.setAttribute('src', playlistUrl);
     video.setAttribute('preload', 'auto');
     // <hls-video>'s adapter starts the pipeline when src lands; only a native
@@ -2815,11 +2820,11 @@
     updateAirplayAvailability();
 
     // Check if video is already ready to avoid hanging on canplay — but only
-    // when readyState describes the NEW source: <hls-video>'s engine swaps the
-    // inner media asynchronously after src lands, so a stale readyState from a
-    // previously loaded source must not skip the wait (or consume the pending
-    // resume position against the old source's timeline).
-    if (video.readyState >= 3 && sourceMetadataLoaded) {
+    // when readyState describes the assigned source: an unchanged src keeps the
+    // loaded media, while a changed src on <hls-video> swaps the inner media
+    // asynchronously and a stale readyState must not skip the wait (or let
+    // applyPendingResume consume the saved position on the old timeline).
+    if (video.readyState >= 3 && (previousSrc === playlistUrl || sourceMetadataLoaded)) {
       // HAVE_FUTURE_DATA or HAVE_ENOUGH_DATA on the newly assigned source.
       // Already ready, no need to wait
     } else {

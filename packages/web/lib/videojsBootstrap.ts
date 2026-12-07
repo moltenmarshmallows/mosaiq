@@ -72,11 +72,9 @@ function bounded<T>(
       },
       Math.max(deadline - Date.now(), 0),
     );
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    signal?.addEventListener('abort', onAbort, { once: true });
+    // Handlers attach before the aborted check so a shared promise that
+    // rejects later is still observed by this waiter — otherwise an
+    // already-aborted caller would leave the rejection unhandled.
     promise.then(
       (value) => {
         cleanup();
@@ -87,6 +85,11 @@ function bounded<T>(
         reject(err);
       },
     );
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
