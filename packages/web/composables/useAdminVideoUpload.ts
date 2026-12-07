@@ -277,8 +277,13 @@ export function useAdminVideoUpload(
         const e = err as Error & { status?: number; code?: string };
         if (e.status === 404 || e.code === 'not_found') clearSession(file);
         // Storage rejected the saved parts list — the session is poisoned and
-        // every retry re-fails; drop it so the next pick starts a fresh upload.
-        if (e.code === 'invalid_parts') clearSession(file);
+        // every retry re-fails. Abort the orphaned upload server-side, then
+        // drop the local record — only when the stored session is still THIS
+        // upload's; a newer session for the same file must survive.
+        if (e.code === 'invalid_parts' && (await loadSession(file))?.uploadId === s.uploadId) {
+          await abort(file).catch(() => undefined);
+          clearSession(file);
+        }
         // Upload committed, only the encoder notification failed — that is a
         // done-state with a retryable ingest, not an upload error.
         if (e.status === 502 && typeof e.code === 'string' && e.code.startsWith('ingest_')) {
