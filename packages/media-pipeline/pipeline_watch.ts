@@ -796,6 +796,7 @@ async function processVideoBody(
       hasAudio,
       durationSec,
       isCancelled: () => isJobStopped(videoId),
+      trackChild: (child) => trackChild(child, videoId),
       emitStage: (packagingStage, subStage, status, detail) => {
         const pipelineStage = packagingStageToPipelineStage(packagingStage, subStage);
         emitPipelineEvent(videoId, pipelineStage, status as PipelineStatus, detail);

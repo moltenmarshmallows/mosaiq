@@ -15,6 +15,7 @@ type PickerState = {
   error: string;
   candidates: AdminThumbnailCandidate[];
   selectingKey: string | null;
+  loadSeq: number;
 };
 
 const closedPickerState = (): PickerState => ({
@@ -25,6 +26,7 @@ const closedPickerState = (): PickerState => ({
   error: '',
   candidates: [],
   selectingKey: null,
+  loadSeq: 0,
 });
 
 export function useAdminThumbnailCandidates(
@@ -47,25 +49,23 @@ export function useAdminThumbnailCandidates(
     return body;
   };
 
-  const load = async (videoId: string) => {
-    const current = state.value;
-    if (!current.open || current.videoId !== videoId) return;
-    current.loading = true;
-    current.error = '';
+  const load = async (videoId: string, session: PickerState) => {
+    if (state.value !== session || !session.open || session.videoId !== videoId) return;
+    const loadSeq = ++session.loadSeq;
+    session.loading = true;
+    session.error = '';
+    const isCurrentLoad = () => state.value === session && session.loadSeq === loadSeq;
     try {
       const data = await apiFetch(
         `/api/admin/videos/${encodeURIComponent(videoId)}/thumbnail-candidates`,
       );
-      const latest = state.value;
-      if (!latest.open || latest.videoId !== videoId) return;
-      latest.candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+      if (!isCurrentLoad()) return;
+      session.candidates = Array.isArray(data?.candidates) ? data.candidates : [];
     } catch (err) {
-      const latest = state.value;
-      if (!latest.open || latest.videoId !== videoId) return;
-      latest.error = err instanceof Error ? err.message : 'Failed to load frame choices';
+      if (!isCurrentLoad()) return;
+      session.error = err instanceof Error ? err.message : 'Failed to load frame choices';
     } finally {
-      const latest = state.value;
-      if (latest.open && latest.videoId === videoId) latest.loading = false;
+      if (isCurrentLoad()) session.loading = false;
     }
   };
 
@@ -79,8 +79,9 @@ export function useAdminThumbnailCandidates(
       error: '',
       candidates: [],
       selectingKey: null,
+      loadSeq: 0,
     };
-    return load(video.id);
+    return load(video.id, state.value);
   };
 
   const close = () => {
@@ -89,7 +90,7 @@ export function useAdminThumbnailCandidates(
 
   const refresh = () => {
     const current = state.value;
-    if (current.open && current.videoId) void load(current.videoId);
+    if (current.open && current.videoId) return load(current.videoId, current);
   };
 
   const select = async (candidate: AdminThumbnailCandidate) => {
@@ -102,13 +103,12 @@ export function useAdminThumbnailCandidates(
         `/api/admin/videos/${encodeURIComponent(current.videoId)}/thumbnail-candidates/select`,
         { method: 'POST', body: JSON.stringify({ key: candidate.key }) },
       );
-      close();
+      if (state.value === current) close();
       return data?.thumbnails ?? null;
     } catch (err) {
-      const latest = state.value;
-      if (latest.open) {
-        latest.error = err instanceof Error ? err.message : 'Failed to use this frame';
-        latest.selectingKey = null;
+      if (state.value === current && current.open) {
+        current.error = err instanceof Error ? err.message : 'Failed to use this frame';
+        current.selectingKey = null;
       }
       return null;
     }

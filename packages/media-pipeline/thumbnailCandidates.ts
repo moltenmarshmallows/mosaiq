@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -34,17 +35,43 @@ export function thumbnailCandidateTimesSec(durationSec: number | null | undefine
   return times.length > 0 ? times : [0];
 }
 
-async function runFfmpeg(args: string[]): Promise<void> {
+type FfmpegLifecycleOptions = {
+  signal?: AbortSignal;
+  trackChild?: (child: ChildProcess) => void;
+};
+
+async function runFfmpeg(args: string[], options: FfmpegLifecycleOptions = {}): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    options.trackChild?.(child);
     let stderr = '';
+    const cancel = () => {
+      if (child.exitCode == null && child.signalCode == null) {
+        try {
+          child.kill('SIGCONT');
+        } catch {}
+        try {
+          child.kill('SIGTERM');
+        } catch {}
+      }
+    };
+    const clearAbortListener = () => {
+      options.signal?.removeEventListener('abort', cancel);
+    };
+    if (options.signal?.aborted) cancel();
+    else options.signal?.addEventListener('abort', cancel, { once: true });
     child.stderr.on('data', (chunk) => {
       stderr += String(chunk);
       if (stderr.length > 4000) stderr = stderr.slice(-4000);
     });
-    child.on('error', reject);
+    child.on('error', (err) => {
+      clearAbortListener();
+      reject(err);
+    });
     child.on('close', (code) => {
-      if (code === 0) resolve();
+      clearAbortListener();
+      if (options.signal?.aborted) reject(new Error('ffmpeg cancelled'));
+      else if (code === 0) resolve();
       else reject(new Error(`ffmpeg exited ${code}: ${stderr.trim().slice(-500)}`));
     });
   });
@@ -56,37 +83,49 @@ export async function extractThumbnailCandidates(options: {
   tmpDir: string;
   durationSec: number | null | undefined;
   isCancelled: () => boolean;
+  signal?: AbortSignal;
+  trackChild?: (child: ChildProcess) => void;
 }): Promise<number> {
+  const isCancelled = () => options.isCancelled() || options.signal?.aborted === true;
   const outDir = path.join(options.tmpDir, 'thumbnail-candidates');
   await mkdir(outDir, { recursive: true });
   const candidates: ThumbnailCandidateManifestEntry[] = [];
   const times = thumbnailCandidateTimesSec(options.durationSec);
 
   for (const [index, timeSec] of times.entries()) {
-    if (options.isCancelled()) return 0;
+    if (isCancelled()) return 0;
     const filename = `frame-${index + 1}.jpg`;
     const outputPath = path.join(outDir, filename);
     const key = objectKey('thumbnails', options.videoId, 'candidates', filename);
     try {
-      await runFfmpeg([
-        '-y',
-        '-ss',
-        String(timeSec),
-        '-i',
-        options.inputPath,
-        '-frames:v',
-        '1',
-        '-vf',
-        'scale=1280:-2',
-        '-q:v',
-        '3',
-        '-update',
-        '1',
-        outputPath,
-      ]);
+      await runFfmpeg(
+        [
+          '-y',
+          '-ss',
+          String(timeSec),
+          '-i',
+          options.inputPath,
+          '-frames:v',
+          '1',
+          '-vf',
+          'scale=1280:-2',
+          '-q:v',
+          '3',
+          '-update',
+          '1',
+          outputPath,
+        ],
+        {
+          ...(options.signal !== undefined ? { signal: options.signal } : {}),
+          ...(options.trackChild !== undefined ? { trackChild: options.trackChild } : {}),
+        },
+      );
+      if (isCancelled()) return 0;
       await uploadFileToStorage(outputPath, key, `upload thumbnail candidate ${index + 1}`);
+      if (isCancelled()) return 0;
       candidates.push({ index: index + 1, key, timeSec });
     } catch (err) {
+      if (isCancelled()) return 0;
       const detail = err instanceof Error ? err.message : String(err);
       process.stderr.write(
         `[thumbnails] ${options.videoId}: frame extraction failed at ${timeSec}s: ${detail}\n`,
@@ -104,8 +143,10 @@ export async function extractThumbnailCandidates(options: {
     generatedAt: new Date().toISOString(),
     candidates,
   };
+  if (isCancelled()) return 0;
   const manifestPath = path.join(outDir, 'manifest.json');
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  if (isCancelled()) return 0;
   await uploadFileToStorage(
     manifestPath,
     objectKey('thumbnails', options.videoId, 'candidates', 'manifest.json'),

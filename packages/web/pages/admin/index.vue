@@ -543,7 +543,7 @@
                         type="button"
                         class="mt-1 px-1.5 py-0.5 text-[11px] font-medium rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800"
                         title="Choose a video frame as thumbnail"
-                        @click="openThumbnailFramePicker(video)"
+                        @click="openThumbnailFramePicker(video, $event)"
                       >
                         Frames
                       </button>
@@ -3972,9 +3972,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
       @click.self="thumbnailFramePicker.close"
     >
       <div
+        ref="thumbnailFrameDialogEl"
         role="dialog"
         aria-modal="true"
         aria-label="Choose thumbnail frame"
+        tabindex="-1"
         class="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 p-5"
       >
         <div class="flex items-start justify-between gap-4 mb-4">
@@ -5849,6 +5851,74 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   const videoUpload = useAdminVideoUpload(config.public.apiUrl, authHeader, videoUploadProgress);
   const thumbnailFramePicker = useAdminThumbnailCandidates(config.public.apiUrl, authHeader);
   const thumbnailFramePickerState = thumbnailFramePicker.state;
+  const thumbnailFrameDialogEl = ref<HTMLElement | null>(null);
+  let thumbnailFramePickerTrigger: HTMLElement | null = null;
+
+  function thumbnailFrameFocusableElements(): HTMLElement[] {
+    const root = thumbnailFrameDialogEl.value;
+    if (!root) return [];
+    return [
+      ...root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((el) => el.getClientRects().length > 0);
+  }
+
+  function handleThumbnailFramePickerKeydown(event: KeyboardEvent): void {
+    if (!thumbnailFramePickerState.value.open) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      thumbnailFramePicker.close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = thumbnailFrameDialogEl.value;
+    if (!root) return;
+    const focusable = thumbnailFrameFocusableElements();
+    if (focusable.length === 0) {
+      event.preventDefault();
+      root.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !root.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && (active === first || active === root)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  watch(
+    () => thumbnailFramePickerState.value.open,
+    async (open, wasOpen, onCleanup) => {
+      if (open) {
+        await nextTick();
+        const root = thumbnailFrameDialogEl.value;
+        if (!root || !thumbnailFramePickerState.value.open) return;
+        (thumbnailFrameFocusableElements()[0] ?? root).focus();
+        document.addEventListener('keydown', handleThumbnailFramePickerKeydown, true);
+        onCleanup(() => {
+          document.removeEventListener('keydown', handleThumbnailFramePickerKeydown, true);
+        });
+        return;
+      }
+      if (!wasOpen) return;
+      await nextTick();
+      thumbnailFramePickerTrigger?.focus();
+      thumbnailFramePickerTrigger = null;
+    },
+  );
 
   const handleVideoUploadPick = async (event: Event) => {
     const input = event.target as HTMLInputElement;
@@ -8323,7 +8393,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     );
   }
 
-  function openThumbnailFramePicker(video: Video) {
+  function openThumbnailFramePicker(video: Video, event?: MouseEvent) {
+    thumbnailFramePickerTrigger = (event?.currentTarget as HTMLElement | null) ?? null;
     thumbnailFramePicker.open(video);
   }
 
