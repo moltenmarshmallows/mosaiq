@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ensureD1RequiredSchemaCore } from '../src/ensureD1RequiredSchemaCore.js';
+import {
+  ensureD1RequiredSchemaCore,
+  logD1SchemaEnsureFailureOnce,
+  resetD1SchemaEnsureLogKeysForTests,
+} from '../src/ensureD1RequiredSchemaCore.js';
 
 const scriptsDir = join(dirname(fileURLToPath(import.meta.url)), '../scripts');
 const ensureSql = {
@@ -78,7 +82,55 @@ describe('ensureD1RequiredSchemaCore', () => {
 
     assert.ok(!execCalls.some((s) => s.startsWith('ALTER TABLE users')));
     assert.ok(!execCalls.some((s) => s.startsWith('ALTER TABLE magic_link_tokens')));
-    // index attempt + step10 + club
-    assert.equal(execCalls.length, 3);
+    // Each CREATE statement is applied independently so one drifted index/table
+    // cannot prevent later required schema from being ensured.
+    assert.ok(execCalls.filter((s) => s.includes('CREATE TABLE IF NOT EXISTS')).length >= 5);
+  });
+
+  it('continues past an index that cannot be created on a drifted auxiliary table', async () => {
+    const execCalls: string[] = [];
+    const db = {
+      prepare(sql: string) {
+        return {
+          bind: (..._args: unknown[]) => ({
+            async first() {
+              if (sql.includes('pragma_table_info')) return { n: 1 };
+              return null;
+            },
+          }),
+        };
+      },
+      async exec(sql: string) {
+        execCalls.push(sql);
+        if (sql.includes('idx_account_deletion_jobs_status')) {
+          throw new Error('D1_ERROR: no such column: status: SQLITE_ERROR');
+        }
+      },
+    };
+
+    await ensureD1RequiredSchemaCore(db as never, ensureSql);
+
+    assert.ok(execCalls.some((s) => s.includes('CREATE TABLE IF NOT EXISTS checkout_consents')));
+    assert.ok(execCalls.some((s) => s.includes('CREATE TABLE IF NOT EXISTS irl_events')));
+  });
+
+  it('rate-limits repeated schema failure logs', () => {
+    resetD1SchemaEnsureLogKeysForTests();
+    const calls: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      calls.push(args);
+    };
+    try {
+      const err = new Error('same persistent D1 failure');
+      logD1SchemaEnsureFailureOnce(err);
+      logD1SchemaEnsureFailureOnce(err);
+    } finally {
+      console.error = original;
+      resetD1SchemaEnsureLogKeysForTests();
+    }
+
+    assert.equal(calls.length, 1);
+    assert.ok(String(calls[0]?.[1]).includes('same persistent D1 failure'));
   });
 });
