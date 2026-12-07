@@ -73,6 +73,15 @@ function storageOrNull(env: any): MultipartStorage | null {
   return storage as MultipartStorage;
 }
 
+/** S3/B2 error names that mean the client's parts payload was wrong, not that storage broke. */
+const PART_ERRORS = new Set([
+  'InvalidPart',
+  'InvalidPartOrder',
+  'EntityTooSmall',
+  'MalformedXML',
+  'InvalidRequest',
+]);
+
 async function getVideoUploadState(env: any, videoId: string) {
   const row = (await getDb(env)
     .prepare('SELECT id, raw_source_key, status, pipeline_mode FROM videos WHERE id = ?')
@@ -230,6 +239,21 @@ export async function handleAdminUploadComplete(request: Request, env: any, cors
           return jsonResponse(
             { error: 'Upload session expired; start a new upload', code: 'not_found' },
             404,
+            corsHeaders,
+          );
+        }
+        // Log the real storage error — the generic 500/capture path drops the
+        // B2 code, which is the only signal for an unfinished/corrupt upload.
+        console.error('completeMultipartUpload failed:', name, status, err);
+        // Client-fixable rejections (unfinished upload, missing/unsorted parts)
+        // name the real cause instead of collapsing to internal_error.
+        if (PART_ERRORS.has(name)) {
+          return jsonResponse(
+            {
+              error: `Storage rejected the upload parts (${name}); finish or restart the upload`,
+              code: 'invalid_parts',
+            },
+            400,
             corsHeaders,
           );
         }
