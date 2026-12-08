@@ -46,8 +46,8 @@ import {
   extractBasicAuthPassword,
   isLoopbackHost,
   REBUILD_WEBHOOK_PATHS,
-  requiresDashboardAuth,
   redactPackagerCallbackDetail,
+  requiresDashboardAuth,
   resolvePackagerCallbackJobId,
   verifyDashboardSecret,
   verifyPackagerCallbackSecret,
@@ -1134,6 +1134,12 @@ function dashboardHtml() {
     .run { color: #fbbf24; }
     .progress { background: #334155; border-radius: 4px; height: 10px; overflow: hidden; min-width: 120px; }
     .progress > span { display: block; height: 100%; background: linear-gradient(90deg, #22c55e, #4ade80); transition: width 0.4s ease; }
+    .progress.overall { height: 18px; min-width: 170px; position: relative; }
+    .progress.overall > em { position: absolute; inset: 0; font-style: normal; font-size: 0.7rem; font-weight: 600; line-height: 18px; text-align: center; color: #f8fafc; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+    .progress.live > span { background-image: linear-gradient(45deg, rgba(255,255,255,.18) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.18) 50%, rgba(255,255,255,.18) 75%, transparent 75%); background-size: 1rem 1rem; animation: stripes 1s linear infinite; }
+    @keyframes stripes { to { background-position: 1rem 0; } }
+    .util { height: 7px; min-width: 72px; }
+    .util-hot > span { background: linear-gradient(90deg, #f59e0b, #ef4444); }
     .progress-meta { font-size: 0.75rem; color: #94a3b8; margin-top: 0.15rem; }
     pre { white-space: pre-wrap; word-break: break-word; font-size: 0.75rem; max-height: 16rem; overflow: auto; background: #0f172a; padding: 0.75rem; border-radius: 6px; }
     .btn { font-size: 0.75rem; padding: 0.2rem 0.45rem; margin-right: 0.25rem; cursor: pointer; border-radius: 4px; border: 1px solid #475569; background: #334155; color: #e2e8f0; }
@@ -1244,11 +1250,20 @@ function dashboardHtml() {
       const s = Math.floor(sec - m * 60)
       return m > 0 ? m + 'm ' + s + 's' : s + 's'
     }
+    function utilBar(pct, label) {
+      if (pct == null || !Number.isFinite(pct)) return '—'
+      const p = Math.min(100, Math.max(0, pct))
+      const cls = p > 90 ? ' util-hot' : ''
+      return '<div class="progress util' + cls + '" title="' + escapeHtml(label) + '"><span style="width:' + p + '%"></span></div><div class="progress-meta">' + escapeHtml(label) + '</div>'
+    }
     function dualPhaseProgress(j) {
+      const overall = typeof j.progressOverall === 'number' ? Math.min(100, Math.round(j.progressOverall * 100)) : null
+      const active = j.status === 'active' || j.status === 'running'
+      let html = '<div class="progress overall' + (active ? ' live' : '') + '"><span style="width:' + (overall ?? 0) + '%"></span><em>' + (overall != null ? overall + '%' : '—') + '</em></div>'
       const p1 = typeof j.progressPhase1Pct === 'number' ? Math.round(j.progressPhase1Pct * 100) : null
       const p2 = typeof j.progressPhase2Pct === 'number' ? Math.round(j.progressPhase2Pct * 100) : null
       const showP2 = j.progressPhase2Started || (p2 != null && p2 > 0)
-      let html = '<div class="phase-label">Phase 1 (720p)</div>'
+      html += '<div class="phase-label" style="margin-top:0.35rem">Phase 1 (720p)</div>'
       html += p1 != null
         ? '<div class="progress" title="Phase 1 ' + p1 + '%"><span style="width:' + p1 + '%"></span></div>'
         : '<div class="progress"><span style="width:0%"></span></div>'
@@ -1260,7 +1275,9 @@ function dashboardHtml() {
       }
       const meta = []
       if (j.progressRendition) meta.push(j.progressRendition)
-      if (typeof j.progressOverall === 'number') meta.push('overall ' + Math.round(j.progressOverall * 100) + '%')
+      if (typeof j.progressSpeed === 'number' && j.progressSpeed > 0) meta.push(j.progressSpeed.toFixed(2) + '×')
+      const eta = formatEta(j.progressEtaSec)
+      if (eta) meta.push('eta ' + eta)
       if (meta.length) html += '<div class="progress-meta">' + escapeHtml(meta.join(' · ')) + '</div>'
       return html
     }
@@ -1352,14 +1369,18 @@ function dashboardHtml() {
           '<tr><td>' + escapeHtml(s.videoId || '') + '</td><td>' + escapeHtml(s.minimalMs != null ? (s.minimalMs / 1000).toFixed(1) + 's' : '—') + '</td><td>' + escapeHtml(s.fullMs != null ? (s.fullMs / 1000).toFixed(1) + 's' : '—') + '</td><td>' + escapeHtml(s.minimalRatio != null ? Number(s.minimalRatio).toFixed(2) + '×' : '—') + '</td><td>' + escapeHtml(s.fullRatio != null ? Number(s.fullRatio).toFixed(2) + '×' : '—') + '</td><td>' + escapeHtml(s.at || '') + '</td></tr>'
         ).join('')
         document.getElementById('ttp').innerHTML = '<table><thead><tr><th>Video</th><th>Minimal (720p)</th><th>Full renditions</th><th>Ratio minimal</th><th>Ratio full</th><th>At</th></tr></thead><tbody>' + ttpRows + '</tbody></table>'
-        const workerRows = (d.workers || []).map(w =>
-          '<tr><td>' + escapeHtml(w.hostname || w.workerId || '') + '</td><td>' + escapeHtml(w.gpuBackend || '') +
-          '</td><td>' + escapeHtml(String(w.pollQueue ?? '')) + '</td><td>' +
-          escapeHtml(w.speedFactor != null ? String(w.speedFactor) + ' fps' : '—') + '</td><td>' + escapeHtml(w.version || '—') +
-          '</td><td>' + escapeHtml(w.lastSeenAt || '') + '</td></tr>'
-        ).join('')
+        const workerRows = (d.workers || []).map(w => {
+          const loadPct = w.cpuCount > 0 && typeof w.load1 === 'number' ? (w.load1 / w.cpuCount) * 100 : null
+          return '<tr><td>' + escapeHtml(w.hostname || w.workerId || '') + '</td><td>' + escapeHtml(w.gpuBackend || '') +
+            '</td><td>' + utilBar(loadPct, 'load ' + (typeof w.load1 === 'number' ? w.load1.toFixed(2) : '—') + ' / ' + (w.cpuCount || '?') + ' cores') +
+            '</td><td>' + utilBar(w.memPct, 'mem ' + (typeof w.memPct === 'number' ? Math.round(w.memPct) + '%' : '—')) +
+            '</td><td>' + utilBar(w.gpuUtilPct, 'gpu ' + (typeof w.gpuUtilPct === 'number' ? Math.round(w.gpuUtilPct) + '%' : '—')) +
+            '</td><td>' + escapeHtml(String(w.pollQueue ?? '')) + '</td><td>' +
+            escapeHtml(w.speedFactor != null ? String(w.speedFactor) + ' fps' : '—') + '</td><td>' + escapeHtml(w.version || '—') +
+            '</td><td>' + escapeHtml(w.lastSeenAt || '') + '</td></tr>'
+        }).join('')
         document.getElementById('workers').innerHTML = workerRows
-          ? '<table><thead><tr><th>Worker</th><th>Backend</th><th>Poll queue</th><th>Bench fps</th><th>Version</th><th>Last heartbeat</th></tr></thead><tbody>' + workerRows + '</tbody></table>'
+          ? '<table><thead><tr><th>Worker</th><th>Backend</th><th>Load</th><th>Mem</th><th>GPU</th><th>Poll queue</th><th>Bench fps</th><th>Version</th><th>Last heartbeat</th></tr></thead><tbody>' + workerRows + '</tbody></table>'
           : '<p>No live workers — jobs will queue until a worker compose registers.</p>'
         document.getElementById('log').textContent = (d.logLines || []).join('\\n')
       } catch (e) {
@@ -1834,6 +1855,10 @@ const server = http.createServer(async (req, res) => {
       pollHigherPrio?: boolean;
       version?: string;
       speedFactor?: number;
+      cpuCount?: number;
+      load1?: number;
+      memPct?: number;
+      gpuUtilPct?: number;
     } | null;
     const workerId = String(body?.workerId || '').trim();
     const gpuBackend = String(body?.gpuBackend || '').trim() as WorkerGpuBackend;
@@ -1851,7 +1876,18 @@ const server = http.createServer(async (req, res) => {
         (typeof body.speedFactor !== 'number' ||
           !Number.isFinite(body.speedFactor) ||
           body.speedFactor <= 0 ||
-          body.speedFactor > 100_000))
+          body.speedFactor > 100_000)) ||
+      (body?.cpuCount !== undefined &&
+        (!Number.isInteger(body.cpuCount) || body.cpuCount < 0 || body.cpuCount > 4096)) ||
+      (body?.load1 !== undefined &&
+        (typeof body.load1 !== 'number' ||
+          !Number.isFinite(body.load1) ||
+          body.load1 < 0 ||
+          body.load1 > 100_000)) ||
+      (body?.memPct !== undefined &&
+        (typeof body.memPct !== 'number' || body.memPct < 0 || body.memPct > 100)) ||
+      (body?.gpuUtilPct !== undefined &&
+        (typeof body.gpuUtilPct !== 'number' || body.gpuUtilPct < 0 || body.gpuUtilPct > 100))
     ) {
       json(res, { error: 'Invalid worker heartbeat' }, 400);
       return;
@@ -1861,10 +1897,13 @@ const server = http.createServer(async (req, res) => {
       hostname: String(body?.hostname || workerId).slice(0, 128),
       gpuBackend,
       pollQueue,
-      pollHigherPrio:
-        typeof body?.pollHigherPrio === 'boolean' ? body.pollHigherPrio : undefined,
+      pollHigherPrio: typeof body?.pollHigherPrio === 'boolean' ? body.pollHigherPrio : undefined,
       version: body?.version ? String(body.version).slice(0, 64) : undefined,
       speedFactor: body?.speedFactor,
+      cpuCount: body?.cpuCount,
+      load1: body?.load1,
+      memPct: body?.memPct,
+      gpuUtilPct: body?.gpuUtilPct,
     });
     json(res, { ok: true, worker: record });
     return;
@@ -1952,7 +1991,11 @@ const server = http.createServer(async (req, res) => {
         // A different upload already owns this destination — the source file
         // stays in TUSD_DATA_DIR for operator reconciliation instead of being
         // silently accepted as the wrong video.
-        json(res, { error: 'Destination already exists for a different upload', code: 'conflict' }, 409);
+        json(
+          res,
+          { error: 'Destination already exists for a different upload', code: 'conflict' },
+          409,
+        );
         return;
       }
       if (uploadId) await recordTusPublished(uploadId, plan.destBasename);
@@ -2032,7 +2075,11 @@ const server = http.createServer(async (req, res) => {
         )
         .finally(() => ingestInFlight.delete(dedupeKey));
     }
-    json(res, { ok: true, accepted: true, file: plan.destBasename, pipelineMode: plan.pipelineMode }, 202);
+    json(
+      res,
+      { ok: true, accepted: true, file: plan.destBasename, pipelineMode: plan.pipelineMode },
+      202,
+    );
     return;
   }
 
@@ -2238,7 +2285,9 @@ async function recoverOrphanedTusUploads(): Promise<void> {
   for (const entry of entries) {
     if (!entry.endsWith('.info')) continue;
     try {
-      const info = JSON.parse(await fs.promises.readFile(path.join(tusdDataDir(), entry), 'utf8')) as {
+      const info = JSON.parse(
+        await fs.promises.readFile(path.join(tusdDataDir(), entry), 'utf8'),
+      ) as {
         ID?: string;
         IsFinal?: boolean;
         IsPartial?: boolean;
@@ -2281,7 +2330,9 @@ async function recoverOrphanedTusUploads(): Promise<void> {
       if (!plan) continue;
       const outcome = await publishToInbox(plan.srcPath, plan.destPath, plan.pipelineMode);
       if (outcome === 'conflict') {
-        pushLog(`tus recovery: ${entry} conflicts with an existing inbox file — needs operator review`);
+        pushLog(
+          `tus recovery: ${entry} conflicts with an existing inbox file — needs operator review`,
+        );
         continue;
       }
       await recordTusPublished(uploadId, plan.destBasename);

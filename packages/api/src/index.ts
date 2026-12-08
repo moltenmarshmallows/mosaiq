@@ -129,7 +129,6 @@ import {
   resolveMediaEntrypoint,
   sortMasterPlaylistByBandwidth,
 } from './mediaEntrypoints.js';
-import { getRequestPublicOrigin } from './requestPublicOrigin.js';
 import { resolveMetricHttpRoute } from './metricHttpRoutes.js';
 import {
   handleDevicePairingComplete,
@@ -207,7 +206,7 @@ import {
   WATCH_VIEW_HEADER,
 } from './rateLimit.js';
 import { handleVideoRecommendations } from './recommendations.js';
-import { isLocalVideoProxyUrl } from './requestPublicOrigin.js';
+import { getRequestPublicOrigin, isLocalVideoProxyUrl } from './requestPublicOrigin.js';
 import { isAdministrativeRole, isContentEditorRole, mayAccessNonPublicVideo } from './roles.js';
 import { maybeBlockDeploymentFeatureRoute } from './routeFeatureGuard.js';
 import { handleGetAccountRss, handleRotateAccountRss } from './rssAccount.js';
@@ -675,6 +674,28 @@ const workerHandler = {
               const pipelineVideoId = pipelineStatusMatch?.[1];
               if (pipelineVideoId && request.method === 'POST') {
                 return handleVideoPipelineStatus(request, env, corsHeaders, pipelineVideoId);
+              }
+            }
+            {
+              const encProgMatch = url.pathname.match(
+                /^\/api\/admin\/videos\/([^/]+)\/encoding-progress$/,
+              );
+              const encVideoId = encProgMatch?.[1];
+              if (encVideoId && request.method === 'GET') {
+                try {
+                  await requireRole(request, env, 'editor', 'admin', 'super_admin');
+                } catch {
+                  return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders);
+                }
+                const encDb = getDatabaseBinding(env);
+                const encRow = await encDb
+                  .prepare(
+                    'SELECT status, encoding_progress, hls_renditions FROM videos WHERE id = ?',
+                  )
+                  .bind(encVideoId)
+                  .first();
+                if (!encRow) return jsonResponse({ error: 'Not found' }, 404, corsHeaders);
+                return jsonResponse(encRow, 200, corsHeaders);
               }
             }
             if (url.pathname === '/api/admin/bootstrap' && request.method === 'POST') {
@@ -1909,7 +1930,12 @@ async function handleVideoAccess(
     // status='draft' means the multipart session exists but hasn't committed —
     // raw_source_key alone is not proof of a playable object.
     const sourceCommitted = Boolean(rawSourceKey) && video?.status !== 'draft';
-    if (sourceCommitted && (!playlistUrl || !mediaFound) && allowAnonymousPlayable && env.JWT_SECRET) {
+    if (
+      sourceCommitted &&
+      (!playlistUrl || !mediaFound) &&
+      allowAnonymousPlayable &&
+      env.JWT_SECRET
+    ) {
       const vt = await signVideoToken(effectiveUserId, playbackVideoId, env.JWT_SECRET, null);
       // Absolute URL on the same public origin as playlistUrl — a root-relative
       // path would resolve against the web origin, not the API.
@@ -2734,7 +2760,7 @@ async function handleAdminVideosList(request: any, env: any, corsHeaders: any) {
       .prepare(`
       SELECT v.id, v.title, v.description, v.thumbnail_url, v.full_duration, v.preview_duration,
              v.upload_date, v.status, v.publish_status, v.published_at, v.updated_at, v.slug, v.legacy_slug,
-             v.scheduled_publish_at, v.notified_at,
+             v.scheduled_publish_at, v.notified_at, v.encoding_progress, v.hls_renditions,
              vca.category_id, COALESCE(vvc.view_count, 0) AS total_views,
              ls.provider AS livestream_provider,
              ls.status AS livestream_status,
@@ -3220,7 +3246,7 @@ async function handleAdminVideoUpdate(request: any, env: any, ctx: any, corsHead
 
   const db = getDatabaseBinding(env);
   const videoExists = await db
-    .prepare('SELECT publish_status FROM videos WHERE id = ?')
+    .prepare('SELECT publish_status, status, raw_source_key FROM videos WHERE id = ?')
     .bind(videoId)
     .first();
   if (!videoExists) return jsonResponse({ error: 'Video not found' }, 404, corsHeaders);
@@ -3242,16 +3268,22 @@ async function handleAdminVideoUpdate(request: any, env: any, ctx: any, corsHead
     .first();
   const isLivestreamVideo = Boolean(livestreamRow);
 
-  // Guard: refuse to publish if the processed playlist is missing from R2.
+  // Guard: refuse to publish if there's nothing playable yet — no processed
+  // playlist in R2 AND no committed raw source (a 'draft' status means the
+  // multipart session is still open, so raw_source_key alone isn't proof).
   // Livestream videos are allowed to publish without an uploaded VOD.
   const storage = getObjectStorage(env);
   if (hasStatus && body.status === 'published' && storage && !isLivestreamVideo) {
-    const exists = await hasProcessedPlaybackArtifact(storage, videoId);
+    const sourceCommitted =
+      typeof videoExists.raw_source_key === 'string' &&
+      videoExists.raw_source_key.trim() !== '' &&
+      videoExists.status !== 'draft';
+    const exists = sourceCommitted ? true : await hasProcessedPlaybackArtifact(storage, videoId);
     if (!exists) {
       return jsonResponse(
         {
           error:
-            'Cannot publish: processed media not found in storage. Upload and process the video first.',
+            'Cannot publish: nothing playable yet. Wait for the source upload to finish or for processing to produce a playlist.',
           code: 'r2_missing',
         },
         422,
@@ -3646,11 +3678,7 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
     }
     await db.batch([
       ...(hasLicenseTable
-        ? [
-            db
-              .prepare(`DELETE FROM offline_download_licenses WHERE video_id = ?`)
-              .bind(videoId),
-          ]
+        ? [db.prepare(`DELETE FROM offline_download_licenses WHERE video_id = ?`).bind(videoId)]
         : []),
       // video_segment_events has no FK — without this, analytics rows orphan.
       db.prepare(`DELETE FROM video_segment_events WHERE video_id = ?`).bind(videoId),

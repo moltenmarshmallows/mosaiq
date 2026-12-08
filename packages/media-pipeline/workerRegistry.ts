@@ -35,6 +35,13 @@ export type WorkerRecord = {
    * workers predating the benchmark or whose warmup encode failed.
    */
   speedFactor?: number;
+  /** Load average (1m) and logical CPU count — coarse load indicator. */
+  load1?: number;
+  cpuCount?: number;
+  /** Used memory percent, 0–100. */
+  memPct?: number;
+  /** GPU utilization percent 0–100; reported by nvenc workers only. */
+  gpuUtilPct?: number;
   firstSeenAt: string;
   lastSeenAt: string;
 };
@@ -71,10 +78,7 @@ const REDIS_SCAN_TIMEOUT_MS = 4000;
 const memoryWorkers = new Map<string, WorkerRecord & { expiresAtMs: number }>();
 
 async function getRedis(): Promise<RegistryRedisClient | null> {
-  if (
-    Date.now() < redisRetryAfterMs ||
-    process.env.VMP_WORKER_REGISTRY_MEMORY_ONLY === '1'
-  ) {
+  if (Date.now() < redisRetryAfterMs || process.env.VMP_WORKER_REGISTRY_MEMORY_ONLY === '1') {
     return null;
   }
   if (redisClient?.isOpen) return redisClient;

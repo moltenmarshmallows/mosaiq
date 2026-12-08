@@ -21,7 +21,11 @@
           <span
             v-if="activeAdminTab === 'homepage'"
             class="px-2 py-1 rounded-full text-xs font-semibold"
-            :class="homepageDirty ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'"
+            :class="
+              homepageDirty
+                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+            "
           >
             {{ homepageDirty ? 'Unsaved homepage changes' : 'Homepage synced' }}
           </span>
@@ -58,7 +62,11 @@
           :aria-controls="`${tab.id}-panel`"
           :tabindex="activeAdminTab === tab.id ? 0 : -1"
           class="px-4 py-2 text-sm font-medium -mb-px border-b-2"
-          :class="activeAdminTab===tab.id ? 'border-blue-600 text-blue-600 dark:text-blue-400' : 'border-transparent text-gray-600 dark:text-gray-400'"
+          :class="
+            activeAdminTab === tab.id
+              ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+              : 'border-transparent text-gray-600 dark:text-gray-400'
+          "
           @click="setAdminTab(tab.id)"
         >
           {{ tab.label }}
@@ -81,7 +89,9 @@
         </div>
 
         <div
-          v-if="activeAdminTab === 'homepage' && (hasFeaturedRowInLayout || orphanedFeaturedPinsWarning)"
+          v-if="
+            activeAdminTab === 'homepage' && (hasFeaturedRowInLayout || orphanedFeaturedPinsWarning)
+          "
           id="homepage-panel"
           role="tabpanel"
           class="p-6 bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800"
@@ -321,10 +331,14 @@
                 accept="video/mp4,video/quicktime,.mp4,.mov,.mkv"
                 class="hidden"
                 @change="handleVideoUploadPick"
-              />
+              >
               <button
                 class="inline-flex items-center gap-2 px-3 py-2 rounded bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white dark:text-white text-sm font-semibold disabled:opacity-50"
-                :disabled="videoUploadProgress.state === 'creating' || videoUploadProgress.state === 'uploading' || videoUploadProgress.state === 'completing'"
+                :disabled="
+                  videoUploadProgress.state === 'creating' ||
+                  videoUploadProgress.state === 'uploading' ||
+                  videoUploadProgress.state === 'completing'
+                "
                 @click="videoUploadInput?.click()"
               >
                 <span class="text-base leading-none">+</span>
@@ -352,8 +366,11 @@
           >
             <div class="flex items-center justify-between gap-3">
               <span class="truncate">
-                {{ videoUploadFileName }} —
-                <template v-if="videoUploadProgress.state === 'creating'">starting upload…</template>
+                {{ videoUploadFileName }}
+                —
+                <template v-if="videoUploadProgress.state === 'creating'"
+                  >starting upload…</template
+                >
                 <template v-else-if="videoUploadProgress.state === 'uploading'">
                   uploading {{ uploadPercent }}%
                 </template>
@@ -408,12 +425,20 @@
                 dismiss
               </button>
               <button
-                v-if="videoUploadProgress.state === 'done' && videoUploadProgress.videoId && pendingIngestVideoIds.has(videoUploadProgress.videoId)"
+                v-if="
+                  videoUploadProgress.state === 'done' &&
+                  videoUploadProgress.videoId &&
+                  pendingIngestVideoIds.has(videoUploadProgress.videoId)
+                "
                 class="shrink-0 underline text-green-800 dark:text-green-300"
                 :disabled="videoUploadIngestRetrying === videoUploadProgress.videoId"
                 @click="retryVideoIngest(videoUploadProgress.videoId)"
               >
-                {{ videoUploadIngestRetrying === videoUploadProgress.videoId ? 'retrying…' : 'retry encoder notification' }}
+                {{
+                  videoUploadIngestRetrying === videoUploadProgress.videoId
+                    ? 'retrying…'
+                    : 'retry encoder notification'
+                }}
               </button>
             </div>
             <div
@@ -424,6 +449,20 @@
                 class="h-1.5 rounded bg-blue-600 transition-all"
                 :style="{ width: `${uploadPercent}%` }"
               />
+            </div>
+            <div v-if="encodingProgress && videoUploadProgress.state === 'done'" class="mt-2">
+              <div class="flex justify-between text-xs text-gray-700 dark:text-gray-300">
+                <span>encoding</span>
+                <span>
+                  {{ encodingProgress.pct != null ? `${encodingProgress.pct}%` : 'starting…' }}
+                </span>
+              </div>
+              <div class="mt-1 h-1.5 w-full rounded bg-green-200 dark:bg-green-900/40">
+                <div
+                  class="h-1.5 rounded bg-green-600 transition-all"
+                  :style="{ width: `${encodingProgress.pct ?? 0}%` }"
+                />
+              </div>
             </div>
           </div>
           <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
@@ -559,7 +598,11 @@
                         </div>
                         <!-- Missing media warning -->
                         <span
-                          v-if="video.r2_exists === false"
+                          v-if="
+                            video.r2_exists === false &&
+                            video.status !== 'draft' &&
+                            video.status !== 'processing'
+                          "
                           class="absolute inset-0 flex items-center justify-center bg-red-900/60 text-white text-xs"
                           >⚠</span
                         >
@@ -631,7 +674,11 @@
                         title="The encoder was never notified about this upload"
                         @click="retryVideoIngest(video.id)"
                       >
-                        {{ videoUploadIngestRetrying === video.id ? 'retrying…' : 'encoder not notified — retry' }}
+                        {{
+                          videoUploadIngestRetrying === video.id
+                            ? 'retrying…'
+                            : 'encoder not notified — retry'
+                        }}
                       </button>
                       <!-- Vanity slug editor -->
                       <div class="mt-0.5 group/slug flex items-center gap-1 min-w-0">
@@ -653,8 +700,14 @@
                         <template v-else>
                           <span
                             class="text-xs truncate font-mono"
-                            :class="video.slug ? 'text-blue-600 dark:text-blue-400' : 'text-gray-400 dark:text-gray-600'"
-                            >{{ video.slug || '—' }}</span
+                            :class="
+                              video.slug
+                                ? 'text-blue-600 dark:text-blue-400'
+                                : 'text-gray-400 dark:text-gray-600'
+                            "
+                            >{{
+                              video.slug || '—'
+                            }}</span
                           >
                           <button
                             class="opacity-0 group-hover/slug:opacity-100 p-0.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-opacity flex-shrink-0"
@@ -718,7 +771,11 @@
                         <template v-else>
                           <span
                             class="text-[11px] truncate font-mono"
-                            :class="video.legacy_slug ? 'text-amber-600 dark:text-amber-400' : 'text-gray-400 dark:text-gray-600'"
+                            :class="
+                              video.legacy_slug
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-gray-400 dark:text-gray-600'
+                            "
                           >
                             legacy: {{ video.legacy_slug || '—' }}
                           </span>
@@ -796,11 +853,29 @@
                           class="inline-flex items-center gap-1 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 px-2 py-0.5 text-[10px] font-semibold"
                           >🔴 Live</span
                         >
-                        <span
-                          v-if="video.r2_exists === false && !video.livestream_provider"
-                          class="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 px-2 py-0.5 text-[10px] font-semibold"
-                          >⚠ Processed media missing</span
-                        >
+                        <template v-else>
+                          <span
+                            v-for="r in RENDITION_ORDER"
+                            :key="`rend-${video.id}-${r}`"
+                            class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                            :class="
+                              videoRenditions(video).has(r)
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
+                            "
+                            >{{
+                              r
+                            }}</span
+                          >
+                          <span
+                            v-if="mediaStateBadge(video)"
+                            class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                            :class="mediaStateBadge(video)?.cls"
+                            >{{
+                              mediaStateBadge(video)?.label
+                            }}</span
+                          >
+                        </template>
                       </div>
                     </td>
                     <td class="py-3 pr-4">
@@ -837,7 +912,9 @@
                         class="px-2 py-1 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs text-gray-900 dark:text-white"
                         :style="{ width: `${categorySelectWidthCh}ch` }"
                         :value="video.category_id || ''"
-                        @change="(e) => updateVideoCategory(video, (e.target as HTMLSelectElement).value)"
+                        @change="
+                          (e) => updateVideoCategory(video, (e.target as HTMLSelectElement).value)
+                        "
                       >
                         <option value="">Uncategorized</option>
                         <option v-for="cat in categories" :key="cat.id" :value="cat.id">
@@ -879,7 +956,11 @@
                         v-if="video.publish_status === 'published' && !isVideoNotified(video)"
                         class="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-50 whitespace-nowrap"
                         :disabled="notifying[video.id]"
-                        :title="notifying[video.id] ? 'Sending…' : 'Send push notification to all subscribers'"
+                        :title="
+                          notifying[video.id]
+                            ? 'Sending…'
+                            : 'Send push notification to all subscribers'
+                        "
                         @click="sendNotification(video)"
                       >
                         <svg class="w-3 h-3 shrink-0" fill="currentColor" viewBox="0 0 20 20">
@@ -1044,21 +1125,27 @@
                 @drop="onCategoryDrop(categoryIndex)"
               >
                 <span class="cursor-move text-gray-400" title="Drag to reorder">⠿</span>
-                <span class="font-medium text-gray-900 dark:text-white min-w-[8rem]"
-                  >{{ category.name }}</span
-                >
-                <span class="text-xs font-mono text-gray-500 dark:text-gray-400"
-                  >{{ category.slug }}</span
-                >
+                <span class="font-medium text-gray-900 dark:text-white min-w-[8rem]">{{
+                  category.name
+                }}</span>
+                <span class="text-xs font-mono text-gray-500 dark:text-gray-400">{{
+                  category.slug
+                }}</span>
                 <span
                   class="px-2 py-0.5 rounded-full text-xs"
-                  :class="category.sort_order <= 0 ? 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-200' : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'"
+                  :class="
+                    category.sort_order <= 0
+                      ? 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-200'
+                      : 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300'
+                  "
                 >
                   {{ category.sort_order <= 0 ? 'P0' : `#${category.sort_order}` }}
                 </span>
                 <span
                   class="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
-                  >{{ category.direction }}</span
+                  >{{
+                    category.direction
+                  }}</span
                 >
                 <span class="text-xs text-gray-500 dark:text-gray-400"
                   >{{ category.video_count ?? 0 }}
@@ -1324,14 +1411,14 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
               <div class="flex gap-2">
                 <button
                   class="px-2 py-1 rounded border text-xs"
-                  :disabled="idx===0"
+                  :disabled="idx === 0"
                   @click="movePill(idx, -1)"
                 >
                   ↑
                 </button>
                 <button
                   class="px-2 py-1 rounded border text-xs"
-                  :disabled="idx===adminPills.length-1"
+                  :disabled="idx === adminPills.length - 1"
                   @click="movePill(idx, 1)"
                 >
                   ↓
@@ -1409,7 +1496,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
             <button
               type="button"
               class="text-xs text-blue-700 dark:text-blue-300 hover:underline"
-              @click="loadPushCampaignFunnel(pushCampaignFunnel.campaignId, pushCampaignFunnel.videoTitle)"
+              @click="
+                loadPushCampaignFunnel(pushCampaignFunnel.campaignId, pushCampaignFunnel.videoTitle)
+              "
             >
               Refresh funnel
             </button>
@@ -1519,9 +1608,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                   class="block mt-1 font-medium text-amber-950 dark:text-amber-100"
                 >
                   Warning: Qerko/legacy API credentials are set but
-                  <code class="font-mono">LEGACY_ESHOP_WEBHOOK_SECRET</code> is missing. Checkout
-                  can collect payment without activating subscriptions until the webhook secret is
-                  configured on the worker.
+                  <code class="font-mono">LEGACY_ESHOP_WEBHOOK_SECRET</code>
+                  is missing. Checkout can collect payment without activating subscriptions until
+                  the webhook secret is configured on the worker.
                 </span>
               </p>
               <button
@@ -1598,7 +1687,10 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                 id="users-role-filter"
                 v-model="usersRoleFilter"
                 class="w-full lg:w-40 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white text-sm"
-                @change="usersPage = 1; loadUsers()"
+                @change="
+                  usersPage = 1;
+                  loadUsers();
+                "
               >
                 <option value="all">All roles</option>
                 <option value="viewer">viewer</option>
@@ -1619,7 +1711,10 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                 id="users-sub-filter"
                 v-model="usersSubscriptionFilter"
                 class="w-full lg:w-44 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white text-sm"
-                @change="usersPage = 1; loadUsers()"
+                @change="
+                  usersPage = 1;
+                  loadUsers();
+                "
               >
                 <option value="all">Any</option>
                 <option value="none">No subscription</option>
@@ -1639,7 +1734,10 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
               <select
                 v-model.number="usersPageSize"
                 class="w-full lg:w-28 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white text-sm"
-                @change="usersPage = 1; loadUsers()"
+                @change="
+                  usersPage = 1;
+                  loadUsers();
+                "
               >
                 <option :value="10">10</option>
                 <option :value="25">25</option>
@@ -1663,7 +1761,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-500">
             Showing
-            {{ users.length ? (usersPage - 1) * usersPageSize + 1 : 0 }}–{{ Math.min(usersPage * usersPageSize, usersTotal) }}
+            {{ users.length ? (usersPage - 1) * usersPageSize + 1 : 0 }}–{{
+              Math.min(usersPage * usersPageSize, usersTotal)
+            }}
             of {{ usersTotal }} users
           </p>
           <div class="space-y-2">
@@ -1690,7 +1790,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                   :id="`role-${u.id}`"
                   :value="adminUserRoleSelectValue(u)"
                   :disabled="user?.role !== 'super_admin' && u.role === 'super_admin'"
-                  :title="user?.role !== 'super_admin' && u.role === 'super_admin' ? 'Only a super admin may change this account' : ''"
+                  :title="
+                    user?.role !== 'super_admin' && u.role === 'super_admin'
+                      ? 'Only a super admin may change this account'
+                      : ''
+                  "
                   class="w-full px-2 py-1 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white disabled:opacity-50"
                   @change="(e) => onUserRoleSelect(u, (e.target as HTMLSelectElement).value)"
                 >
@@ -1712,7 +1816,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                   :disabled="adminUserSubscriptionSelectDisabled(u)"
                   :title="adminUserSubscriptionSelectTitle(u)"
                   class="w-full px-2 py-1 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white disabled:opacity-50"
-                  @change="(e) => onUserSubscriptionSelect(u, (e.target as HTMLSelectElement).value)"
+                  @change="
+                    (e) => onUserSubscriptionSelect(u, (e.target as HTMLSelectElement).value)
+                  "
                 >
                   <option value="none">none</option>
                   <option v-if="u.subscription_status === 'needs_relink'" value="needs_relink">
@@ -1729,7 +1835,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                   v-if="!hasAdminUserSubscriptionRow(u)"
                   :value="adminUserPendingPlanType[u.id] || defaultAdminPlanId"
                   class="w-full px-2 py-1 rounded border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-white text-xs"
-                  @change="(e) => setAdminUserPendingPlanType(u.id, (e.target as HTMLSelectElement).value)"
+                  @change="
+                    (e) => setAdminUserPendingPlanType(u.id, (e.target as HTMLSelectElement).value)
+                  "
                 >
                   <option
                     v-for="plan in enabledAdminPaymentPlans"
@@ -1762,7 +1870,10 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
               type="button"
               class="px-3 py-1.5 rounded border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40"
               :disabled="usersPage <= 1 || usersLoading"
-              @click="usersPage = Math.max(1, usersPage - 1); loadUsers()"
+              @click="
+                usersPage = Math.max(1, usersPage - 1);
+                loadUsers();
+              "
             >
               Previous
             </button>
@@ -1773,7 +1884,10 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
               type="button"
               class="px-3 py-1.5 rounded border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40"
               :disabled="usersPage >= usersTotalPages || usersLoading"
-              @click="usersPage = Math.min(usersTotalPages, usersPage + 1); loadUsers()"
+              @click="
+                usersPage = Math.min(usersTotalPages, usersPage + 1);
+                loadUsers();
+              "
             >
               Next
             </button>
@@ -1860,9 +1974,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
             <h3 class="font-semibold text-gray-900 dark:text-white">Sandbox validation</h3>
             <p v-if="legacyMigrationStats" class="text-xs text-gray-600 dark:text-gray-400">
               API in use for stats:
-              <span class="font-mono"
-                >{{ legacyMigrationStats.validationApiBase || 'not configured' }}</span
-              >
+              <span class="font-mono">{{
+                legacyMigrationStats.validationApiBase || 'not configured'
+              }}</span>
               <span v-if="legacyMigrationStats.sandboxConfigured"> · sandbox URL configured</span>
               <span v-else>
                 · set <code class="font-mono">LEGACY_ESHOP_SANDBOX_API_URL</code> for safe
@@ -2054,7 +2168,10 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                 type="button"
                 class="px-3 py-1.5 rounded border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40"
                 :disabled="legacyRelinkPage <= 1 || legacyRelinkLoading"
-                @click="legacyRelinkPage -= 1; loadLegacyRelinkCandidates()"
+                @click="
+                  legacyRelinkPage -= 1;
+                  loadLegacyRelinkCandidates();
+                "
               >
                 Previous
               </button>
@@ -2064,8 +2181,13 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
               <button
                 type="button"
                 class="px-3 py-1.5 rounded border border-gray-300 dark:border-gray-600 text-sm text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40"
-                :disabled="legacyRelinkCandidates.length < legacyRelinkPageSize || legacyRelinkLoading"
-                @click="legacyRelinkPage += 1; loadLegacyRelinkCandidates()"
+                :disabled="
+                  legacyRelinkCandidates.length < legacyRelinkPageSize || legacyRelinkLoading
+                "
+                @click="
+                  legacyRelinkPage += 1;
+                  loadLegacyRelinkCandidates();
+                "
               >
                 Next
               </button>
@@ -2231,7 +2353,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
               </p>
             </div>
             <div class="rounded-lg border border-gray-200 dark:border-gray-700 p-3">
-              <h3 class="font-semibold text-gray-900 dark:text-white mb-2">CMS page views over time</h3>
+              <h3 class="font-semibold text-gray-900 dark:text-white mb-2">
+                CMS page views over time
+              </h3>
               <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">
                 Unique visitor sessions per published CMS page (first-party beacon).
               </p>
@@ -2378,7 +2502,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                           target="_blank"
                           rel="noopener"
                           class="text-blue-600 dark:text-blue-400 hover:underline"
-                          >{{ row.title || row.videoId }}</a
+                          >{{
+                            row.title || row.videoId
+                          }}</a
                         >
                       </td>
                       <td class="py-2 pr-4 text-gray-700 dark:text-gray-200">
@@ -2433,7 +2559,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                           target="_blank"
                           rel="noopener"
                           class="text-blue-600 dark:text-blue-400 hover:underline"
-                          >{{ row.title || row.pageId }}</a
+                          >{{
+                            row.title || row.pageId
+                          }}</a
                         >
                         <span v-else class="text-gray-900 dark:text-white">{{
                           row.title || row.pageId
@@ -2600,8 +2728,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                   <label
                     v-if="
                       isDeploymentFeatureCompiled('rss_podcast') &&
-                        isDeploymentFeatureCompiled('rss_podcast_preview_mp3') &&
-                        systemFeatures.rssPodcastEnabled
+                      isDeploymentFeatureCompiled('rss_podcast_preview_mp3') &&
+                      systemFeatures.rssPodcastEnabled
                     "
                     class="inline-flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200 md:col-span-2"
                   >
@@ -2615,7 +2743,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                       >(shortened MP3s for the public feed)</span
                     >
                   </label>
-                  <label class="inline-flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+                  <label
+                    class="inline-flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
+                  >
                     <input
                       v-model="systemFeatures.adsEnabled"
                       type="checkbox"
@@ -2636,7 +2766,6 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                 </div>
               </div>
             </AdminAccordionSection>
-
 
             <AdminAccordionSection section-key="site-branding" title="Site branding">
               <div class="space-y-4">
@@ -2709,8 +2838,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                       class="mt-1 w-full px-3 py-2 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white font-mono text-xs"
                     >
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                      Used for mailto links on the personal-data, account, and 2FA pages. Leave empty
-                      only while configuring the site — public privacy contact will show an
+                      Used for mailto links on the personal-data, account, and 2FA pages. Leave
+                      empty only while configuring the site — public privacy contact will show an
                       unavailable state until set.
                     </p>
                     <p
@@ -2778,8 +2907,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                           class="mt-1 w-full px-3 py-2 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white font-mono text-xs"
                         >
                         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                          Optional. Set to the path configured in Cloudflare Google Tag Gateway (e.g.
-                          /hb2v). When set, GTM loads from your domain instead of
+                          Optional. Set to the path configured in Cloudflare Google Tag Gateway
+                          (e.g. /hb2v). When set, GTM loads from your domain instead of
                           googletagmanager.com. Leave Cloudflare “Set up tag” off — this app injects
                           the script when enabled above.
                         </p>
@@ -3283,9 +3412,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
             </AdminAccordionSection>
 
             <AdminAccordionSection
-              v-if="
-                isDeploymentFeatureCompiled('rss_podcast') && systemFeatures.rssPodcastEnabled
-              "
+              v-if="isDeploymentFeatureCompiled('rss_podcast') && systemFeatures.rssPodcastEnabled"
               section-key="podcast-rebuild"
               title="Podcast rebuild webhook"
             >
@@ -3304,7 +3431,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                   <p
                     v-if="
                       !systemFeatures.rssPodcastPreviewMp3Enabled ||
-                        !isDeploymentFeatureCompiled('rss_podcast_preview_mp3')
+                      !isDeploymentFeatureCompiled('rss_podcast_preview_mp3')
                     "
                     class="text-sm text-gray-600 dark:text-gray-400 mt-2"
                   >
@@ -3358,7 +3485,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                     :disabled="rssPodcastNotifySending"
                     @click="notifyPodcastPreviewRebuild"
                   >
-                    {{ rssPodcastNotifySending ? 'Notifying…' : 'Notify host to re-render preview podcasts' }}
+                    {{
+                      rssPodcastNotifySending
+                        ? 'Notifying…'
+                        : 'Notify host to re-render preview podcasts'
+                    }}
                   </button>
                 </div>
                 <p
@@ -3384,7 +3515,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
         aria-live="polite"
         aria-atomic="true"
         class="rounded-lg border px-3 py-2 text-sm shadow"
-        :class="toast.type === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200' : 'border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200'"
+        :class="
+          toast.type === 'success'
+            ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+            : 'border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200'
+        "
       >
         {{ toast.message }}
       </div>
@@ -3776,9 +3911,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
           </h3>
           <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
             Move all subscription rows from
-            <span class="font-medium text-gray-900 dark:text-white"
-              >{{ transferSubModal.sourceUser?.email }}</span
-            >
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              transferSubModal.sourceUser?.email
+            }}</span>
             to another account. The destination must exist and must not already have an active or
             trialing subscription.
           </p>
@@ -3820,12 +3955,13 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
           <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-2">Confirm transfer</h3>
           <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
             Transfer subscription from
-            <span class="font-medium text-gray-900 dark:text-white"
-              >{{ transferSubModal.sourceUser?.email }}</span
-            >
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              transferSubModal.sourceUser?.email
+            }}</span>
             to
-            <span class="font-medium text-gray-900 dark:text-white"
-              >{{ transferSubModal.targetEmail.trim() }}</span
+            <span class="font-medium text-gray-900 dark:text-white">{{
+              transferSubModal.targetEmail.trim()
+            }}</span
             >? This reassigns every subscription row to the destination account.
           </p>
           <p v-if="transferSubModal.error" class="text-sm text-red-600 dark:text-red-400 mb-3">
@@ -3964,7 +4100,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
                 {{ swapTargetVideo?.title }}
               </p>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Will publish at /watch/{{ swapModal.sourceVideo?.slug ?? swapModal.sourceVideo?.id }}
+                Will publish at /watch/{{
+                  swapModal.sourceVideo?.slug ?? swapModal.sourceVideo?.id
+                }}
               </p>
             </div>
           </div>
@@ -4214,6 +4352,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     published_at?: string | null;
     scheduled_publish_at?: string | null;
     notified_at?: string | null;
+    status?: string | null;
+    encoding_progress?: number | null;
+    hls_renditions?: string | null;
     r2_exists: boolean | null;
     slug?: string | null;
     legacy_slug?: string | null;
@@ -4431,7 +4572,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
         localStorage.setItem(`${INGEST_PENDING_PREFIX}${id}`, '1');
       }
       localStorage.removeItem('vmp-ingest-pending');
-    } catch { /* best-effort */ }
+    } catch {
+      /* best-effort */
+    }
     return ids;
   };
   const pendingIngestVideoIds = ref<Set<string>>(loadPendingIngest());
@@ -4440,7 +4583,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     try {
       if (pending) localStorage.setItem(`${INGEST_PENDING_PREFIX}${id}`, '1');
       else localStorage.removeItem(`${INGEST_PENDING_PREFIX}${id}`);
-    } catch { /* best-effort */ }
+    } catch {
+      /* best-effort */
+    }
   };
   const markIngestPending = (id: string) => {
     pendingIngestVideoIds.value = new Set([...pendingIngestVideoIds.value, id]);
@@ -5975,6 +6120,131 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     );
     videoUploadFile.value = null;
     await loadVideos();
+    if (result.videoId) startEncodingPoll(result.videoId);
+  };
+
+  // Encode progress for the just-finished upload — polled until the pipeline
+  // reports 100% (or the banner is dismissed). Polls a light per-video
+  // endpoint, not the heavyweight video list.
+  const encodingProgress = ref<{ videoId: string; pct: number | null } | null>(null);
+  let encodingPollTimer: ReturnType<typeof setInterval> | null = null;
+  const stopEncodingPoll = () => {
+    if (encodingPollTimer) {
+      clearInterval(encodingPollTimer);
+      encodingPollTimer = null;
+    }
+  };
+  const startEncodingPoll = (videoId: string) => {
+    stopEncodingPoll();
+    encodingProgress.value = { videoId, pct: null };
+    const poll = async () => {
+      try {
+        const res = await fetch(
+          `${config.public.apiUrl}/api/admin/videos/${encodeURIComponent(videoId)}/encoding-progress`,
+          { headers: authHeader() },
+        );
+        if (!res.ok) return;
+        const d = (await res.json()) as {
+          status?: string;
+          encoding_progress?: number | null;
+          hls_renditions?: string | null;
+        };
+        if (encodingProgress.value?.videoId !== videoId) return; // stale poll after a new pick
+        const row = uploads.value.find((v) => v.id === videoId);
+        if (row) {
+          row.status = d.status ?? row.status;
+          row.hls_renditions = d.hls_renditions ?? row.hls_renditions;
+        }
+        encodingProgress.value = {
+          videoId,
+          pct: typeof d.encoding_progress === 'number' ? Math.round(d.encoding_progress) : null,
+        };
+        // processed-with-no-progress means an old pipeline sent no callbacks —
+        // nothing more will arrive, so stop polling.
+        const done =
+          (d.encoding_progress ?? 0) >= 100 ||
+          (d.status === 'processed' && d.encoding_progress == null);
+        if (done) stopEncodingPoll();
+      } catch {
+        /* next tick retries */
+      }
+    };
+    void poll();
+    encodingPollTimer = setInterval(poll, 10_000);
+  };
+
+  // Rendition pills + media-state badge on each video row.
+  const RENDITION_ORDER = ['1080p', '720p', '480p'] as const;
+
+  const videoRenditions = (video: Video): Set<string> => {
+    if (video.hls_renditions) {
+      try {
+        const parsed = JSON.parse(video.hls_renditions);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.filter((r): r is string => typeof r === 'string'));
+        }
+      } catch {
+        /* malformed column value — fall through to the legacy guess */
+      }
+    }
+    // Rows predating the column: a finished video with a playable playlist
+    // came from the always-full ladder; in-flight rows get no false lights.
+    if (video.r2_exists === true && video.status !== 'draft' && video.status !== 'processing') {
+      return new Set(RENDITION_ORDER);
+    }
+    return new Set();
+  };
+
+  const mediaStateBadge = (video: Video): { label: string; cls: string } | null => {
+    if (video.status === 'draft') {
+      return {
+        label: '⬆ Source uploading',
+        cls: 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
+      };
+    }
+    if (video.status === 'processing') {
+      return {
+        label: '⚙ Encoding',
+        cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+      };
+    }
+    if (video.r2_exists === false) {
+      return {
+        label: '⚠ Processed media missing',
+        cls: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300',
+      };
+    }
+    return null;
+  };
+
+  // Keep in-flight rows live: poll the light per-video endpoint for every
+  // upload still in draft/processing so pills light up as renditions land.
+  let mediaPollTimer: ReturnType<typeof setInterval> | null = null;
+  const pollInFlightVideos = async () => {
+    const inFlight = uploads.value.filter((v) => v.status === 'draft' || v.status === 'processing');
+    await Promise.all(
+      inFlight.map(async (v) => {
+        try {
+          const res = await fetch(
+            `${config.public.apiUrl}/api/admin/videos/${encodeURIComponent(v.id)}/encoding-progress`,
+            { headers: authHeader() },
+          );
+          if (!res.ok) return;
+          const d = (await res.json()) as {
+            status?: string;
+            encoding_progress?: number | null;
+            hls_renditions?: string | null;
+          };
+          v.status = d.status ?? v.status;
+          v.hls_renditions = d.hls_renditions ?? v.hls_renditions;
+          if (typeof d.encoding_progress === 'number') {
+            v.encoding_progress = d.encoding_progress;
+          }
+        } catch {
+          /* next tick retries */
+        }
+      }),
+    );
   };
 
   const handleVideoUploadPick = async (event: Event) => {
@@ -5982,6 +6252,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    stopEncodingPoll();
+    encodingProgress.value = null;
     videoUploadFile.value = file;
     videoUploadFileName.value = file.name;
     try {
@@ -6001,10 +6273,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     const file = videoUploadFile.value;
     if (!file) return;
     try {
-      await finishVideoUpload(
-        await videoUpload.upload(file, { pipelineMode: 'fast_lane' }),
-        true,
-      );
+      await finishVideoUpload(await videoUpload.upload(file, { pipelineMode: 'fast_lane' }), true);
     } catch {
       // Error text is already shown in the progress banner.
     }
@@ -6013,6 +6282,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   const cancelVideoUpload = async () => {
     const file = videoUploadFile.value;
     if (!file) return;
+    stopEncodingPoll();
+    encodingProgress.value = null;
     videoUploadFile.value = null;
     try {
       await videoUpload.abort(file);
@@ -6035,7 +6306,10 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
       } else if (e.code === 'not_committed') {
         showToast('error', 'Upload has not finished committing yet — retry shortly.');
       } else if (e.code === 'ingest_not_configured' || e.code === 'ingest_url_invalid') {
-        showToast('error', 'Ingest webhook is not configured on the API — check pipeline settings.');
+        showToast(
+          'error',
+          'Ingest webhook is not configured on the API — check pipeline settings.',
+        );
       } else {
         showToast('error', 'Encoder still unreachable — try again later.');
       }
@@ -6045,6 +6319,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   };
 
   const dismissVideoUpload = () => {
+    stopEncodingPoll();
+    encodingProgress.value = null;
     videoUploadFile.value = null;
     videoUploadProgress.value = {
       state: 'idle',
@@ -9133,6 +9409,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
 
   onMounted(async () => {
     await reloadAll();
+    mediaPollTimer = setInterval(() => void pollInFlightVideos(), 15_000);
   });
 
   onUnmounted(() => {
@@ -9142,6 +9419,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     window.removeEventListener('keydown', onDescriptionModalKeydown);
     window.removeEventListener('keydown', onTransferSubModalKeydown);
     if (usersSearchDebounceTimer) clearTimeout(usersSearchDebounceTimer);
+    stopEncodingPoll();
+    if (mediaPollTimer) clearInterval(mediaPollTimer);
     for (const timer of toastTimers.values()) clearTimeout(timer);
     toastTimers.clear();
   });

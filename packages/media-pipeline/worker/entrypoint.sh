@@ -120,6 +120,17 @@ heartbeat_loop() {
     # fails at startup exits non-zero and never writes WORKER_OK_FILE.
     if { [ -f "$WORKER_PID_FILE" ] && kill -0 "$(cat "$WORKER_PID_FILE")" 2>/dev/null; } \
       || [ -f "$WORKER_OK_FILE" ]; then
+      # Resource utilization for the supervisor dashboard. loadavg/meminfo are
+      # free reads; nvidia-smi only runs on nvenc workers (vaapi has no cheap
+      # util counter without intel_gpu_top).
+      cpu_count=$(nproc 2>/dev/null || echo 0)
+      load1=$(awk '{print $1+0}' /proc/loadavg 2>/dev/null || echo 0)
+      mem_pct=$(awk '/MemTotal:/{t=$2}/MemAvailable:/{a=$2}END{if(t>0)printf "%.1f",(t-a)/t*100;else print 0}' /proc/meminfo 2>/dev/null || echo 0)
+      gpu_util=null
+      if [ "$GPU_BACKEND" = "nvenc" ] && command -v nvidia-smi >/dev/null 2>&1; then
+        gpu_util=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -dc '0-9.' || true)
+        [ -n "$gpu_util" ] || gpu_util=null
+      fi
       # jq-encoded — a quote/backslash in WORKER_ID or VMP_WORKER_VERSION must
       # not break the JSON body (or inject fields).
       payload=$(jq -cn \
@@ -129,8 +140,13 @@ heartbeat_loop() {
         --arg version "${VMP_WORKER_VERSION:-docker}" \
         --argjson pollQueue "$ENCORE_SETTINGS_POLL_QUEUE" \
         --argjson pollHigherPrio "$ENCORE_SETTINGS_POLL_HIGHER_PRIO" \
+        --argjson cpuCount "${cpu_count:-0}" \
+        --argjson load1 "${load1:-0}" \
+        --argjson memPct "${mem_pct:-0}" \
+        --argjson gpuUtilPct "${gpu_util:-null}" \
         --argjson benchMs "${BENCH_MS:-null}" \
-        '{workerId:$workerId,hostname:$hostname,gpuBackend:$gpuBackend,pollQueue:$pollQueue,pollHigherPrio:$pollHigherPrio,version:$version}
+        '{workerId:$workerId,hostname:$hostname,gpuBackend:$gpuBackend,pollQueue:$pollQueue,pollHigherPrio:$pollHigherPrio,version:$version,cpuCount:$cpuCount,load1:$load1,memPct:$memPct}
+         + (if ($gpuUtilPct|type) == "number" and $gpuUtilPct >= 0 and $gpuUtilPct <= 100 then {gpuUtilPct:$gpuUtilPct} else {} end)
          + (if ($benchMs|type) == "number" and $benchMs > 0 then
               ((150000/$benchMs*10|round)/10) as $f
               | (if $f > 0 and $f <= 100000 then {speedFactor: $f} else {} end)
