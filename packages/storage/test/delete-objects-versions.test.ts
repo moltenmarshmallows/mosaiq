@@ -180,9 +180,16 @@ describe('S3CompatibleStorageProvider versioned delete', () => {
       (c): c is ListObjectVersionsCommand => c instanceof ListObjectVersionsCommand,
     );
     assert.equal(list?.input.Prefix, 'videos/v1/source.mp4');
-    const del = sent.find((c): c is DeleteObjectCommand => c instanceof DeleteObjectCommand);
-    assert.equal(del?.input.Key, 'videos/v1/source.mp4');
-    assert.equal(del?.input.VersionId, 'source-live');
+    const deletes = sent.filter(
+      (c): c is DeleteObjectCommand => c instanceof DeleteObjectCommand,
+    );
+    assert.equal(deletes.length, 1);
+    assert.equal(deletes[0]?.input.Key, 'videos/v1/source.mp4');
+    assert.equal(deletes[0]?.input.VersionId, 'source-live');
+    assert.equal(
+      sent.some((c) => c instanceof DeleteObjectsCommand),
+      false,
+    );
   });
 
   it('keeps bare-key deletes when versioned deletion is disabled', async () => {
