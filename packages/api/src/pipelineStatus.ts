@@ -135,6 +135,24 @@ export async function handleVideoPipelineStatus(
   if (stage !== 'preview_ready' && stage !== 'fully_processed' && stage !== 'encoding') {
     return jsonResponse({ error: 'Invalid stage', code: 'invalid_stage' }, 400, corsHeaders);
   }
+  const KNOWN_RENDITIONS = new Set(['1080p', '720p', '480p']);
+  let availableRenditions: string[] = [];
+  if (payload.availableRenditions !== undefined) {
+    if (
+      !Array.isArray(payload.availableRenditions) ||
+      payload.availableRenditions.some((r) => typeof r !== 'string' || !KNOWN_RENDITIONS.has(r))
+    ) {
+      return jsonResponse(
+        {
+          error: 'availableRenditions must be a subset of 1080p/720p/480p',
+          code: 'invalid_renditions',
+        },
+        400,
+        corsHeaders,
+      );
+    }
+    availableRenditions = payload.availableRenditions;
+  }
   const progressPct =
     stage === 'encoding' ? Number(payload.progressPct) : stage === 'fully_processed' ? 100 : null;
   if (
@@ -238,6 +256,24 @@ export async function handleVideoPipelineStatus(
       return jsonResponse({ ok: true }, 200, corsHeaders);
     }
 
+    // Union-merge reported renditions — a redelivered preview_ready after
+    // fully_processed must not shrink the ladder back to ['720p'].
+    let renditionsJson: string | null = null;
+    if (availableRenditions.length > 0) {
+      const cur = (await db
+        .prepare('SELECT hls_renditions FROM videos WHERE id = ?')
+        .bind(videoId)
+        .first()) as { hls_renditions?: string | null } | null;
+      let prior: string[] = [];
+      try {
+        const parsed = JSON.parse(cur?.hls_renditions ?? '[]');
+        if (Array.isArray(parsed)) prior = parsed.filter((r) => KNOWN_RENDITIONS.has(r));
+      } catch {
+        /* malformed column value — overwrite with the reported set */
+      }
+      renditionsJson = JSON.stringify([...new Set([...prior, ...availableRenditions])]);
+    }
+
     await db
       .prepare(
         `UPDATE videos SET status = 'processed', updated_at = CURRENT_TIMESTAMP${
@@ -246,6 +282,12 @@ export async function handleVideoPipelineStatus(
       )
       .bind(videoId)
       .run();
+    if (renditionsJson != null) {
+      await db
+        .prepare('UPDATE videos SET hls_renditions = ? WHERE id = ?')
+        .bind(renditionsJson, videoId)
+        .run();
+    }
 
     log({ service: 'pipeline', event: 'pipeline_status_updated', video_id: videoId, stage });
 

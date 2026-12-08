@@ -598,7 +598,11 @@
                         </div>
                         <!-- Missing media warning -->
                         <span
-                          v-if="video.r2_exists === false"
+                          v-if="
+                            video.r2_exists === false &&
+                            video.status !== 'draft' &&
+                            video.status !== 'processing'
+                          "
                           class="absolute inset-0 flex items-center justify-center bg-red-900/60 text-white text-xs"
                           >⚠</span
                         >
@@ -849,11 +853,29 @@
                           class="inline-flex items-center gap-1 rounded-full bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 px-2 py-0.5 text-[10px] font-semibold"
                           >🔴 Live</span
                         >
-                        <span
-                          v-if="video.r2_exists === false && !video.livestream_provider"
-                          class="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 px-2 py-0.5 text-[10px] font-semibold"
-                          >⚠ Processed media missing</span
-                        >
+                        <template v-else>
+                          <span
+                            v-for="r in RENDITION_ORDER"
+                            :key="`rend-${video.id}-${r}`"
+                            class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                            :class="
+                              videoRenditions(video).has(r)
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
+                            "
+                            >{{
+                              r
+                            }}</span
+                          >
+                          <span
+                            v-if="mediaStateBadge(video)"
+                            class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                            :class="mediaStateBadge(video)?.cls"
+                            >{{
+                              mediaStateBadge(video)?.label
+                            }}</span
+                          >
+                        </template>
                       </div>
                     </td>
                     <td class="py-3 pr-4">
@@ -4330,6 +4352,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     published_at?: string | null;
     scheduled_publish_at?: string | null;
     notified_at?: string | null;
+    status?: string | null;
+    encoding_progress?: number | null;
+    hls_renditions?: string | null;
     r2_exists: boolean | null;
     slug?: string | null;
     legacy_slug?: string | null;
@@ -6119,8 +6144,17 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
           { headers: authHeader() },
         );
         if (!res.ok) return;
-        const d = (await res.json()) as { status?: string; encoding_progress?: number | null };
+        const d = (await res.json()) as {
+          status?: string;
+          encoding_progress?: number | null;
+          hls_renditions?: string | null;
+        };
         if (encodingProgress.value?.videoId !== videoId) return; // stale poll after a new pick
+        const row = uploads.value.find((v) => v.id === videoId);
+        if (row) {
+          row.status = d.status ?? row.status;
+          row.hls_renditions = d.hls_renditions ?? row.hls_renditions;
+        }
         encodingProgress.value = {
           videoId,
           pct: typeof d.encoding_progress === 'number' ? Math.round(d.encoding_progress) : null,
@@ -6137,6 +6171,80 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     };
     void poll();
     encodingPollTimer = setInterval(poll, 10_000);
+  };
+
+  // Rendition pills + media-state badge on each video row.
+  const RENDITION_ORDER = ['1080p', '720p', '480p'] as const;
+
+  const videoRenditions = (video: Video): Set<string> => {
+    if (video.hls_renditions) {
+      try {
+        const parsed = JSON.parse(video.hls_renditions);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.filter((r): r is string => typeof r === 'string'));
+        }
+      } catch {
+        /* malformed column value — fall through to the legacy guess */
+      }
+    }
+    // Rows predating the column: a finished video with a playable playlist
+    // came from the always-full ladder; in-flight rows get no false lights.
+    if (video.r2_exists === true && video.status !== 'draft' && video.status !== 'processing') {
+      return new Set(RENDITION_ORDER);
+    }
+    return new Set();
+  };
+
+  const mediaStateBadge = (video: Video): { label: string; cls: string } | null => {
+    if (video.status === 'draft') {
+      return {
+        label: '⬆ Source uploading',
+        cls: 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
+      };
+    }
+    if (video.status === 'processing') {
+      return {
+        label: '⚙ Encoding',
+        cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+      };
+    }
+    if (video.r2_exists === false) {
+      return {
+        label: '⚠ Processed media missing',
+        cls: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300',
+      };
+    }
+    return null;
+  };
+
+  // Keep in-flight rows live: poll the light per-video endpoint for every
+  // upload still in draft/processing so pills light up as renditions land.
+  let mediaPollTimer: ReturnType<typeof setInterval> | null = null;
+  const pollInFlightVideos = async () => {
+    const inFlight = uploads.value.filter((v) => v.status === 'draft' || v.status === 'processing');
+    await Promise.all(
+      inFlight.map(async (v) => {
+        try {
+          const res = await fetch(
+            `${config.public.apiUrl}/api/admin/videos/${encodeURIComponent(v.id)}/encoding-progress`,
+            { headers: authHeader() },
+          );
+          if (!res.ok) return;
+          const d = (await res.json()) as {
+            status?: string;
+            encoding_progress?: number | null;
+            hls_renditions?: string | null;
+          };
+          v.status = d.status ?? v.status;
+          v.hls_renditions = d.hls_renditions ?? v.hls_renditions;
+          if (typeof d.encoding_progress === 'number') {
+            v.encoding_progress = d.encoding_progress;
+          }
+        } catch {
+          /* next tick retries */
+        }
+      }),
+    );
   };
 
   const handleVideoUploadPick = async (event: Event) => {
@@ -9301,6 +9409,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
 
   onMounted(async () => {
     await reloadAll();
+    mediaPollTimer = setInterval(() => void pollInFlightVideos(), 15_000);
   });
 
   onUnmounted(() => {
@@ -9311,6 +9420,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     window.removeEventListener('keydown', onTransferSubModalKeydown);
     if (usersSearchDebounceTimer) clearTimeout(usersSearchDebounceTimer);
     stopEncodingPoll();
+    if (mediaPollTimer) clearInterval(mediaPollTimer);
     for (const timer of toastTimers.values()) clearTimeout(timer);
     toastTimers.clear();
   });
