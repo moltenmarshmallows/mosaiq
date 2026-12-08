@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
+  ListObjectVersionsCommand,
+  type S3Client,
+} from '@aws-sdk/client-s3';
+import { S3CompatibleStorageProvider } from '../src/s3-compatible.js';
+
+function providerWithClient(client: S3Client, deleteAllVersions = true) {
+  return new S3CompatibleStorageProvider({
+    id: 'b2',
+    bucket: 'test-bucket',
+    client,
+    deleteAllVersions,
+  });
+}
+
+describe('S3CompatibleStorageProvider versioned delete', () => {
+  it('deletes object versions and delete markers by version id', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      async send(command: unknown) {
+        sent.push(command);
+        if (command instanceof ListObjectVersionsCommand) {
+          if (command.input.Prefix === 'videos/v1/master.m3u8') {
+            return {
+              IsTruncated: false,
+              Versions: [{ Key: 'videos/v1/master.m3u8', VersionId: 'master-live' }],
+              DeleteMarkers: [{ Key: 'videos/v1/master.m3u8', VersionId: 'master-marker' }],
+            };
+          }
+          return {
+            IsTruncated: false,
+            Versions: [{ Key: 'videos/v1/seg-1.m4s', VersionId: 'seg-live' }],
+            DeleteMarkers: [],
+          };
+        }
+        return {};
+      },
+    } as unknown as S3Client;
+
+    await providerWithClient(client).deleteObjects([
+      'videos/v1/master.m3u8',
+      'videos/v1/seg-1.m4s',
+    ]);
+
+    const lists = sent.filter(
+      (c): c is ListObjectVersionsCommand => c instanceof ListObjectVersionsCommand,
+    );
+    assert.equal(lists.length, 2);
+    assert.deepEqual(lists.map((command) => command.input.Prefix).sort(), [
+      'videos/v1/master.m3u8',
+      'videos/v1/seg-1.m4s',
+    ]);
+
+    const bulk = sent.find((c): c is DeleteObjectsCommand => c instanceof DeleteObjectsCommand);
+    assert.ok(bulk);
+    assert.deepEqual(
+      bulk.input.Delete?.Objects?.map((object) => `${object.Key}:${object.VersionId}`).sort(),
+      [
+        'videos/v1/master.m3u8:master-live',
+        'videos/v1/master.m3u8:master-marker',
+        'videos/v1/seg-1.m4s:seg-live',
+      ],
+    );
+    assert.equal(
+      sent.some((c) => c instanceof DeleteObjectCommand),
+      false,
+    );
+  });
+
+  it('purges hidden objects and versions under a prefix', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      async send(command: unknown) {
+        sent.push(command);
+        if (command instanceof ListObjectVersionsCommand) {
+          const page = sent.filter((c) => c instanceof ListObjectVersionsCommand).length;
+          if (page === 1) {
+            return {
+              IsTruncated: true,
+              NextKeyMarker: 'videos/v1/source.mp4',
+              NextVersionIdMarker: 'source-hidden',
+              Versions: [{ Key: 'videos/v1/master.m3u8', VersionId: 'master-live' }],
+              DeleteMarkers: [],
+            };
+          }
+          return {
+            IsTruncated: false,
+            Versions: [{ Key: 'videos/v1/source.mp4', VersionId: 'source-hidden' }],
+            DeleteMarkers: [{ Key: 'videos/v1/source.mp4', VersionId: 'source-marker' }],
+          };
+        }
+        return {};
+      },
+    } as unknown as S3Client;
+
+    const deleted = await providerWithClient(client).purgeObjectsByPrefix('videos/v1/');
+
+    assert.equal(deleted, 3);
+    const lists = sent.filter(
+      (c): c is ListObjectVersionsCommand => c instanceof ListObjectVersionsCommand,
+    );
+    assert.equal(lists.length, 2);
+    assert.equal(lists[0]?.input.Prefix, 'videos/v1/');
+    assert.equal(lists[1]?.input.KeyMarker, 'videos/v1/source.mp4');
+    assert.equal(lists[1]?.input.VersionIdMarker, 'source-hidden');
+    const bulk = sent.find((c): c is DeleteObjectsCommand => c instanceof DeleteObjectsCommand);
+    assert.deepEqual(bulk?.input.Delete?.Objects, [
+      { Key: 'videos/v1/master.m3u8', VersionId: 'master-live' },
+      { Key: 'videos/v1/source.mp4', VersionId: 'source-hidden' },
+      { Key: 'videos/v1/source.mp4', VersionId: 'source-marker' },
+    ]);
+  });
+
+  it('uses the exact key when purging one object', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      async send(command: unknown) {
+        sent.push(command);
+        if (command instanceof ListObjectVersionsCommand) {
+          return {
+            IsTruncated: false,
+            Versions: [
+              { Key: 'videos/v1/source.mp4', VersionId: 'source-live' },
+              { Key: 'videos/v1/source.mp4.tmp', VersionId: 'not-the-key' },
+            ],
+            DeleteMarkers: [],
+          };
+        }
+        return {};
+      },
+    } as unknown as S3Client;
+
+    await providerWithClient(client).deleteObject('videos/v1/source.mp4');
+
+    const list = sent.find(
+      (c): c is ListObjectVersionsCommand => c instanceof ListObjectVersionsCommand,
+    );
+    assert.equal(list?.input.Prefix, 'videos/v1/source.mp4');
+    const del = sent.find((c): c is DeleteObjectCommand => c instanceof DeleteObjectCommand);
+    assert.equal(del?.input.Key, 'videos/v1/source.mp4');
+    assert.equal(del?.input.VersionId, 'source-live');
+  });
+
+  it('keeps bare-key deletes when versioned deletion is disabled', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      async send(command: unknown) {
+        sent.push(command);
+        return {};
+      },
+    } as unknown as S3Client;
+
+    await providerWithClient(client, false).deleteObjects(['a/1', 'a/2']);
+
+    assert.equal(
+      sent.some((c) => c instanceof ListObjectVersionsCommand),
+      false,
+    );
+    const bulk = sent.find((c): c is DeleteObjectsCommand => c instanceof DeleteObjectsCommand);
+    assert.deepEqual(bulk?.input.Delete?.Objects, [{ Key: 'a/1' }, { Key: 'a/2' }]);
+  });
+});

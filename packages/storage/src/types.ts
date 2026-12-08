@@ -58,6 +58,8 @@ export interface ObjectStorageProvider {
   listObjects(prefix: string): Promise<ObjectMetadata[]>;
   listObjectsPage?(options: ListObjectsPageOptions): Promise<ListObjectsPageResult>;
   deleteObjects?(keys: string[]): Promise<void>;
+  /** Permanently remove every object version under a prefix when the backend versions objects. */
+  purgeObjectsByPrefix?(prefix: string): Promise<number>;
   getSignedReadUrl(key: string, opts?: { expiresInSeconds?: number }): Promise<string>;
   getSignedWriteUrl(key: string, opts?: { expiresInSeconds?: number }): Promise<string>;
   /** S3 multipart for browser-direct uploads (B2/S3 providers only). */
