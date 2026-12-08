@@ -7,12 +7,13 @@
  *
  * Resume: the session (uploadId + finished parts) is kept in localStorage
  * keyed by file name/size, so a failed upload can continue where it stopped.
+ * pause() drains the part pool; abort() cancels the session server-side.
  */
 
 import type { Ref } from 'vue';
 
 export type AdminUploadProgress = {
-  state: 'idle' | 'creating' | 'uploading' | 'completing' | 'done' | 'error';
+  state: 'idle' | 'creating' | 'uploading' | 'paused' | 'completing' | 'done' | 'error';
   bytesSent: number;
   totalBytes: number;
   videoId: string | null;
@@ -34,6 +35,7 @@ type Session = {
 const LS_PREFIX = 'vmp-upload:';
 const CONCURRENCY = 3;
 const MAX_PART_RETRIES = 4;
+const PAUSED = new Error('upload paused');
 
 export function useAdminVideoUpload(
   apiUrl: string,
@@ -125,15 +127,31 @@ export function useAdminVideoUpload(
     return res.json();
   };
 
+  // pause()/abort() flip these flags and kill in-flight part PUTs; finished
+  // parts stay in the saved session so upload() can resume them.
+  let paused = false;
+  let cancelled = false;
+  const inFlightXhrs = new Set<XMLHttpRequest>();
+
   /** PUT one part to the presigned URL; resolves with the part's ETag. */
   const putPart = (url: string, blob: Blob, onProgress: (loaded: number) => void) =>
     new Promise<string>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
+      inFlightXhrs.add(xhr);
+      const settle = () => inFlightXhrs.delete(xhr);
       xhr.open('PUT', url);
       xhr.timeout = 10 * 60 * 1000; // a stalled part retries instead of hanging forever
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded);
-      xhr.ontimeout = () => reject(new Error('Part upload timed out'));
+      xhr.ontimeout = () => {
+        settle();
+        reject(new Error('Part upload timed out'));
+      };
+      xhr.onabort = () => {
+        settle();
+        reject(PAUSED);
+      };
       xhr.onload = () => {
+        settle();
         const etag = xhr.getResponseHeader('ETag');
         if (xhr.status >= 200 && xhr.status < 300 && etag) resolve(etag.replace(/"/g, ''));
         else {
@@ -144,7 +162,10 @@ export function useAdminVideoUpload(
           reject(err);
         }
       };
-      xhr.onerror = () => reject(new Error('Part upload failed: network error'));
+      xhr.onerror = () => {
+        settle();
+        reject(new Error('Part upload failed: network error'));
+      };
       xhr.send(blob);
     });
 
@@ -159,6 +180,8 @@ export function useAdminVideoUpload(
       videoId: null,
       error: null,
     };
+    paused = false;
+    cancelled = false;
     try {
       let session = await loadSession(file);
       if (!session) {
@@ -197,6 +220,7 @@ export function useAdminVideoUpload(
         ) + [...inFlight.values()].reduce((a, b) => a + b, 0);
 
       const uploadPart = async (partNumber: number) => {
+        if (paused || cancelled) throw PAUSED;
         if (sessionInvalid) throw new Error('upload session invalidated');
         const blob = file.slice((partNumber - 1) * s.partSize, partNumber * s.partSize);
         for (let attempt = 0; ; attempt++) {
@@ -219,6 +243,7 @@ export function useAdminVideoUpload(
             return;
           } catch (err) {
             inFlight.delete(partNumber);
+            if (paused || cancelled || err === PAUSED) throw PAUSED;
             // Server-side session gone (aborted/expire) — drop local state so
             // the next upload() starts a fresh session instead of retrying 404s.
             const e = err as Error & { status?: number; code?: string };
@@ -246,7 +271,11 @@ export function useAdminVideoUpload(
       for (let n = 1; n <= partCount; n++) if (!done.has(n)) pending.push(n);
       await Promise.all(
         Array.from({ length: Math.min(CONCURRENCY, pending.length) }, async () => {
-          for (let n = pending.pop(); n !== undefined && !poolFailed; n = pending.pop()) {
+          for (
+            let n = pending.pop();
+            n !== undefined && !poolFailed && !paused && !cancelled;
+            n = pending.pop()
+          ) {
             try {
               await uploadPart(n);
             } catch (err) {
@@ -256,6 +285,15 @@ export function useAdminVideoUpload(
           }
         }),
       );
+      if (paused || cancelled) {
+        // Paused: saved parts resume via a later upload(). Cancelled: abort()
+        // owns the progress state — don't clobber its reset.
+        if (!cancelled && (await loadSession(file))) {
+          progress.value = { ...progress.value, state: 'paused' };
+          return { videoId: s.videoId, paused: true };
+        }
+        return null;
+      }
       if (firstError !== null) throw firstError;
 
       progress.value = { ...progress.value, state: 'completing' };
@@ -297,16 +335,26 @@ export function useAdminVideoUpload(
       progress.value = { ...progress.value, state: 'done', bytesSent: file.size };
       return { videoId: s.videoId, ingestDelivered: completed?.ingest?.delivered !== false };
     } catch (err) {
-      progress.value = {
-        ...progress.value,
-        state: 'error',
-        error: err instanceof Error ? err.message : String(err),
-      };
+      // A PAUSED rejection reaching here raced with a newer upload() (or an
+      // abort) that already owns progress — don't clobber it.
+      if (err !== PAUSED) {
+        progress.value = {
+          ...progress.value,
+          state: 'error',
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
       throw err;
     }
   };
 
   const resume = async (file: File) => (await loadSession(file)) !== null;
+
+  /** Pause the active upload — finished parts stay saved; upload() resumes them. */
+  const pause = () => {
+    paused = true;
+    for (const xhr of inFlightXhrs) xhr.abort();
+  };
 
   /** Re-notify the encoder for an upload whose ingest webhook failed. */
   const retryIngest = async (videoId: string) => {
@@ -314,8 +362,13 @@ export function useAdminVideoUpload(
   };
 
   const abort = async (file: File) => {
+    cancelled = true;
+    pause();
     const s = await loadSession(file);
-    if (!s) return;
+    if (!s) {
+      progress.value = { state: 'idle', bytesSent: 0, totalBytes: 0, videoId: null, error: null };
+      return;
+    }
     try {
       await apiFetch(`/api/admin/videos/uploads/${s.videoId}/abort`, {
         method: 'POST',
@@ -327,13 +380,13 @@ export function useAdminVideoUpload(
       const e = err as Error & { status?: number; code?: string };
       if (e.status === 404 || e.code === 'not_found') {
         clearSession(file);
-        return;
+      } else {
+        throw err;
       }
-      throw err;
     }
     clearSession(file);
     progress.value = { state: 'idle', bytesSent: 0, totalBytes: 0, videoId: null, error: null };
   };
 
-  return { upload, resume, abort, retryIngest };
+  return { upload, resume, pause, abort, retryIngest };
 }

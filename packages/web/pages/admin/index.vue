@@ -357,6 +357,9 @@
                 <template v-else-if="videoUploadProgress.state === 'uploading'">
                   uploading {{ uploadPercent }}%
                 </template>
+                <template v-else-if="videoUploadProgress.state === 'paused'">
+                  paused at {{ uploadPercent }}%
+                </template>
                 <template v-else-if="videoUploadProgress.state === 'completing'">
                   finishing + queued for encoding…
                 </template>
@@ -365,6 +368,38 @@
                 </template>
                 <template v-else>{{ videoUploadProgress.error }}</template>
               </span>
+              <template v-if="videoUploadProgress.state === 'uploading'">
+                <button
+                  type="button"
+                  class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  @click="pauseVideoUpload"
+                >
+                  pause
+                </button>
+                <button
+                  type="button"
+                  class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  @click="cancelVideoUpload"
+                >
+                  cancel
+                </button>
+              </template>
+              <template v-else-if="videoUploadProgress.state === 'paused'">
+                <button
+                  type="button"
+                  class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  @click="resumeVideoUpload"
+                >
+                  resume
+                </button>
+                <button
+                  type="button"
+                  class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  @click="cancelVideoUpload"
+                >
+                  cancel
+                </button>
+              </template>
               <button
                 v-if="videoUploadProgress.state === 'error'"
                 class="shrink-0 underline text-gray-700 dark:text-gray-200"
@@ -4375,6 +4410,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     error: null,
   });
   const videoUploadFileName = ref('');
+  const videoUploadFile = ref<File | null>(null);
   // Video IDs whose ingest webhook failed — one localStorage key per video so
   // concurrent admin tabs can never clobber each other's pending set (a shared
   // array still races between one tab's read and its write).
@@ -5920,29 +5956,68 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     },
   );
 
+  const finishVideoUpload = async (
+    result: Awaited<ReturnType<typeof videoUpload.upload>>,
+    resumed: boolean,
+  ) => {
+    // null = cancelled, paused = user paused — abort()/pause own the banner.
+    if (!result || 'paused' in result) return;
+    if (result.ingestDelivered === false && result.videoId) {
+      markIngestPending(result.videoId);
+    }
+    showToast(
+      result.ingestDelivered ? 'success' : 'error',
+      !result.ingestDelivered
+        ? 'Upload finished, but the encoder could not be reached — the raw file is playable; retry encoding from the pipeline dashboard.'
+        : resumed
+          ? 'Upload resumed and finished — video is playable while it encodes.'
+          : 'Upload finished — video is playable while it encodes.',
+    );
+    videoUploadFile.value = null;
+    await loadVideos();
+  };
+
   const handleVideoUploadPick = async (event: Event) => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    videoUploadFile.value = file;
     videoUploadFileName.value = file.name;
     try {
       const resumed = await videoUpload.resume(file);
-      const result = await videoUpload.upload(file, { pipelineMode: 'fast_lane' });
-      if (result?.ingestDelivered === false && result.videoId) {
-        markIngestPending(result.videoId);
-      }
-      showToast(
-        result?.ingestDelivered ? 'success' : 'error',
-        !result?.ingestDelivered
-          ? 'Upload finished, but the encoder could not be reached — the raw file is playable; retry encoding from the pipeline dashboard.'
-          : resumed
-            ? 'Upload resumed and finished — video is playable while it encodes.'
-            : 'Upload finished — video is playable while it encodes.',
+      await finishVideoUpload(
+        await videoUpload.upload(file, { pipelineMode: 'fast_lane' }),
+        resumed,
       );
-      await loadVideos();
     } catch {
       // Error text is already shown in the progress banner.
+    }
+  };
+
+  const pauseVideoUpload = () => videoUpload.pause();
+
+  const resumeVideoUpload = async () => {
+    const file = videoUploadFile.value;
+    if (!file) return;
+    try {
+      await finishVideoUpload(
+        await videoUpload.upload(file, { pipelineMode: 'fast_lane' }),
+        true,
+      );
+    } catch {
+      // Error text is already shown in the progress banner.
+    }
+  };
+
+  const cancelVideoUpload = async () => {
+    const file = videoUploadFile.value;
+    if (!file) return;
+    videoUploadFile.value = null;
+    try {
+      await videoUpload.abort(file);
+    } catch {
+      showToast('error', 'Could not cancel the upload — it may still be resumable.');
     }
   };
 
@@ -5970,6 +6045,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   };
 
   const dismissVideoUpload = () => {
+    videoUploadFile.value = null;
     videoUploadProgress.value = {
       state: 'idle',
       bytesSent: 0,
