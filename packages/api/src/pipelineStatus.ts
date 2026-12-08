@@ -110,6 +110,7 @@ export async function handleVideoPipelineStatus(
     event?: string;
     videoId?: string;
     stage?: string;
+    progressPct?: number;
     hlsManifestPath?: string;
     availableRenditions?: string[];
     timestamp?: string;
@@ -131,14 +132,30 @@ export async function handleVideoPipelineStatus(
   }
 
   const stage = String(payload.stage ?? '').trim();
-  if (stage !== 'preview_ready' && stage !== 'fully_processed') {
+  if (stage !== 'preview_ready' && stage !== 'fully_processed' && stage !== 'encoding') {
     return jsonResponse({ error: 'Invalid stage', code: 'invalid_stage' }, 400, corsHeaders);
+  }
+  const progressPct =
+    stage === 'encoding' ? Number(payload.progressPct) : stage === 'fully_processed' ? 100 : null;
+  if (
+    stage === 'encoding' &&
+    (progressPct == null || !Number.isFinite(progressPct) || progressPct < 0 || progressPct > 100)
+  ) {
+    return jsonResponse(
+      { error: 'progressPct (0–100) required', code: 'invalid_progress' },
+      400,
+      corsHeaders,
+    );
   }
 
   try {
     const db = getDb(env);
     const existing = await db.prepare('SELECT id FROM videos WHERE id = ?').bind(videoId).first();
     if (!existing) {
+      // A progress ping must not resurrect a deleted video as a ghost row.
+      if (stage === 'encoding') {
+        return jsonResponse({ error: 'Video not found', code: 'not_found' }, 404, corsHeaders);
+      }
       // Watchfolder jobs invent the videoId, so the row may not exist yet —
       // the admin list would otherwise create it lazily on its next scan.
       // Register only when pipeline artifacts actually exist: a callback
@@ -207,11 +224,25 @@ export async function handleVideoPipelineStatus(
       }
     }
 
+    if (stage === 'encoding') {
+      // Never regress a completed row — a delayed progress POST landing after
+      // fully_processed (encoding_progress=100) must not flip status back or
+      // leave a <100 bar.
+      await db
+        .prepare(
+          `UPDATE videos SET status = 'processing', encoding_progress = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND (encoding_progress IS NULL OR encoding_progress < 100)`,
+        )
+        .bind(progressPct, videoId)
+        .run();
+      return jsonResponse({ ok: true }, 200, corsHeaders);
+    }
+
     await db
       .prepare(
         `UPDATE videos SET status = 'processed', updated_at = CURRENT_TIMESTAMP${
           clearRawKey ? ', raw_source_key = NULL' : ''
-        } WHERE id = ?`,
+        }${progressPct != null ? ', encoding_progress = 100' : ''} WHERE id = ?`,
       )
       .bind(videoId)
       .run();

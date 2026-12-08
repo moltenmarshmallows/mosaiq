@@ -84,4 +84,24 @@ describe('workerRegistry liveGpuWorkers', () => {
 
     assert.deepEqual(await liveGpuWorkers(), []);
   });
+
+  it('round-trips utilization fields for the dashboard', async () => {
+    await recordWorkerHeartbeat({
+      workerId: 'nvenc',
+      hostname: 'nvenc',
+      gpuBackend: 'nvenc',
+      pollQueue: 0,
+      pollHigherPrio: false,
+      cpuCount: 8,
+      load1: 6.5,
+      memPct: 71.2,
+      gpuUtilPct: 84,
+    });
+
+    const [worker] = await liveGpuWorkers();
+    assert.equal(worker?.cpuCount, 8);
+    assert.equal(worker?.load1, 6.5);
+    assert.equal(worker?.memPct, 71.2);
+    assert.equal(worker?.gpuUtilPct, 84);
+  });
 });

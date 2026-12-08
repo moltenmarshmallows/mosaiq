@@ -24,7 +24,12 @@ import {
   supervisorBaseUrl,
   waitForPackaging,
 } from './packagingClient.js';
-import type { PackagingStage, PipelineMode, QueuedPipelineSubStage } from './pipelineMode.js';
+import {
+  type PackagingStage,
+  type PipelineMode,
+  packagingStageToPipelineStage,
+  type QueuedPipelineSubStage,
+} from './pipelineMode.js';
 import { objectKey, uploadFileToStorage } from './storage.js';
 import { extractThumbnailCandidates } from './thumbnailCandidates.js';
 import { emitTtp, type TtpMilestone } from './ttpLog.js';
@@ -44,6 +49,15 @@ export type QueuedPipelineContext = {
     status: string,
     detail?: string,
   ) => void;
+  emitProgress: (progress: {
+    stage: string;
+    phase: 'phase1' | 'phase2';
+    rendition: string;
+    /** 0–1 fraction of the current stage. */
+    stageProgress: number;
+    /** 0–1 cumulative fraction of the whole pipeline. */
+    overallProgress: number;
+  }) => void;
   notifyVideoAvailable: (
     stage: 'preview_ready' | 'fully_processed',
     renditions: string[],
@@ -101,6 +115,22 @@ function ladderSplitMode(): 'job' | 'renditions' {
     : 'job';
 }
 
+/** Encore reports progress as a percent; tolerate a 0–1 fraction too. */
+const encoreFraction = (progress: number): number =>
+  Math.min(1, Math.max(0, progress > 1 ? progress / 100 : progress));
+
+/** Overall-progress window: phase1 (720p preview) covers the first half of a
+ * fast-lane run, the ladder covers the second; a full-ladder-only run spans
+ * nearly all of it. The last 10% of each window is packaging. */
+function progressWindow(ctx: QueuedPipelineContext, stage: PackagingStage) {
+  if (stage === 'fast_lane_preview') {
+    return { lo: 0.05, hi: 0.5, phase: 'phase1' as const };
+  }
+  return ctx.pipelineMode === 'fast_lane'
+    ? { lo: 0.5, hi: 0.95, phase: 'phase2' as const }
+    : { lo: 0.05, hi: 0.95, phase: 'phase2' as const };
+}
+
 async function runEncoreAndPackage(
   ctx: QueuedPipelineContext,
   options: {
@@ -141,7 +171,29 @@ async function runEncoreAndPackage(
     `${new Date().toISOString()} 🎞️  ${ctx.videoId} encore job submitted id=${jobId} profile=${profile} stage=${options.stage}\n`,
   );
 
-  await waitForEncoreJob(jobId, { isCancelled: ctx.isCancelled });
+  const window = progressWindow(ctx, options.stage);
+  const encodeStage = packagingStageToPipelineStage(options.stage, 'encode');
+  const packageStage = packagingStageToPipelineStage(options.stage, 'package');
+  await waitForEncoreJob(jobId, {
+    isCancelled: ctx.isCancelled,
+    onProgress: (progress) => {
+      const p = encoreFraction(progress);
+      ctx.emitProgress({
+        stage: encodeStage,
+        phase: window.phase,
+        rendition: profile,
+        stageProgress: p,
+        overallProgress: window.lo + p * (window.hi - window.lo) * 0.9,
+      });
+    },
+  });
+  ctx.emitProgress({
+    stage: packageStage,
+    phase: window.phase,
+    rendition: profile,
+    stageProgress: 1,
+    overallProgress: window.lo + (window.hi - window.lo) * 0.9,
+  });
   await emitTtp(ctx.videoId, options.ttpEncodeDone, {
     pipelineMode: ctx.pipelineMode,
     encoreJobId: jobId,
@@ -162,6 +214,13 @@ async function runEncoreAndPackage(
   if (pkg.status === 'failed') {
     throw new Error(pkg.error || `packaging failed for ${jobId}`);
   }
+  ctx.emitProgress({
+    stage: packageStage,
+    phase: window.phase,
+    rendition: profile,
+    stageProgress: 1,
+    overallProgress: window.hi,
+  });
   return jobId;
 }
 
@@ -184,11 +243,24 @@ async function runRenditionSplitLadder(
     packagingStage: options.stage,
   });
   ctx.emitStage(options.stage, 'encode', 'active', 'encore renditions split');
+  const window = progressWindow(ctx, options.stage);
+  const partProgress = new Map<string, number>();
   const jobs = await submitRenditionJobs({
     videoId: ctx.videoId,
     inputPath: ctx.inputPath,
     outputDir: ctx.tmpDir,
     isCancelled: ctx.isCancelled,
+    onProgress: (jobId, rendition, progress, total) => {
+      partProgress.set(jobId, encoreFraction(progress));
+      const avg = [...partProgress.values()].reduce((a, b) => a + b, 0) / total;
+      ctx.emitProgress({
+        stage: 'phase2_encode',
+        phase: window.phase,
+        rendition,
+        stageProgress: avg,
+        overallProgress: window.lo + avg * (window.hi - window.lo) * 0.9,
+      });
+    },
   });
   await emitTtp(ctx.videoId, options.ttpEncodeDone, {
     pipelineMode: ctx.pipelineMode,
@@ -208,11 +280,25 @@ async function runRenditionSplitLadder(
       memberJobIds: jobs.map((j) => j.jobId),
     },
   });
+  ctx.emitProgress({
+    stage: 'phase2_package',
+    phase: window.phase,
+    rendition: '',
+    stageProgress: 1,
+    overallProgress: window.lo + (window.hi - window.lo) * 0.9,
+  });
   ctx.emitStage(options.stage, 'package', 'active', 'packaging queued');
   const pkg = await waitForPackaging(jobId);
   if (pkg.status === 'failed') {
     throw new Error(pkg.error || `packaging failed for ${jobId}`);
   }
+  ctx.emitProgress({
+    stage: 'phase2_package',
+    phase: window.phase,
+    rendition: '',
+    stageProgress: 1,
+    overallProgress: window.hi,
+  });
 }
 
 async function runPodcastSidecars(ctx: QueuedPipelineContext): Promise<void> {
