@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
+  ListObjectsV2Command,
   ListObjectVersionsCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
@@ -156,6 +157,32 @@ describe('S3CompatibleStorageProvider versioned delete', () => {
 
     await providerWithClient(client, false).deleteObjects(['a/1', 'a/2']);
 
+    assert.equal(
+      sent.some((c) => c instanceof ListObjectVersionsCommand),
+      false,
+    );
+    const bulk = sent.find((c): c is DeleteObjectsCommand => c instanceof DeleteObjectsCommand);
+    assert.deepEqual(bulk?.input.Delete?.Objects, [{ Key: 'a/1' }, { Key: 'a/2' }]);
+  });
+
+  it('purges current objects without version listing when versioned deletion is disabled', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      async send(command: unknown) {
+        sent.push(command);
+        if (command instanceof ListObjectsV2Command) {
+          return {
+            IsTruncated: false,
+            Contents: [{ Key: 'a/1' }, { Key: 'a/2' }],
+          };
+        }
+        return {};
+      },
+    } as unknown as S3Client;
+
+    const deleted = await providerWithClient(client, false).purgeObjectsByPrefix('a/');
+
+    assert.equal(deleted, 2);
     assert.equal(
       sent.some((c) => c instanceof ListObjectVersionsCommand),
       false,

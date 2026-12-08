@@ -220,6 +220,21 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
   }
 
   async purgeObjectsByPrefix(prefix: string): Promise<number> {
+    if (!this.deleteAllVersions) {
+      let deleted = 0;
+      let cursor: string | undefined;
+      do {
+        const page = await this.listObjectsPage({
+          prefix,
+          ...(cursor ? { cursor } : {}),
+        });
+        const refs = page.objects.map((object) => ({ Key: object.key }));
+        await this.deleteObjectRefs(refs);
+        deleted += refs.length;
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+      return deleted;
+    }
     const refs = await this.listVersionRefsForPrefix(prefix);
     await this.deleteObjectRefs(refs);
     return refs.length;
