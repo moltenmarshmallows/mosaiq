@@ -60,6 +60,7 @@ export function createStorageProvider(config: StorageProviderConfig): ObjectStor
       ? { secretAccessKey: credentials.secretAccessKey }
       : {}),
     forcePathStyle: config.forcePathStyle ?? config.type !== 'r2',
+    deleteAllVersions: config.type === 'b2',
     ...(config.requestTimeoutMs !== undefined ? { requestTimeoutMs: config.requestTimeoutMs } : {}),
   });
 }

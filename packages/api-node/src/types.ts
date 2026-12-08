@@ -1,4 +1,5 @@
 import type { D1Database, KVNamespace, R2Bucket } from '@cloudflare/workers-types';
+import type { ObjectStorageProvider } from '@vmp/storage/node';
 
 /** Cloudflare Worker env shape used by @vmp/api handlers. */
 export interface CFEnvShape {
@@ -27,6 +28,7 @@ export interface CFEnvShape {
   DB?: D1Database;
   video_subscription_db?: D1Database;
   BUCKET?: R2Bucket;
+  STORAGE?: ObjectStorageProvider;
   RATE_LIMIT_KV?: KVNamespace;
   SETTINGS_KV?: KVNamespace;
   SEGMENT_RATE_LIMITER?: DurableObjectNamespaceStub;

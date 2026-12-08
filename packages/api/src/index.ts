@@ -3571,9 +3571,8 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
 
     const video = await db.prepare(`SELECT id FROM videos WHERE id = ?`).bind(videoId).first();
     if (!video) return jsonResponse({ error: 'Video not found' }, 404, corsHeaders);
-    // Delete all objects under videos/{videoId}/ and thumbnails/{videoId}/
-    // (paginated). Thumbnails live in a separate prefix, so without this they
-    // would be orphaned forever.
+    // Delete all object versions under videos/{videoId}/ and thumbnails/{videoId}/.
+    // Thumbnails live in a separate prefix, so without this they would be orphaned forever.
     const thumbRef = await db
       .prepare(`SELECT 1 FROM videos WHERE id != ? AND thumbnail_url LIKE ? LIMIT 1`)
       .bind(videoId, `%thumbnails/${videoId}/%`)
@@ -3588,7 +3587,11 @@ async function handleAdminVideoDelete(request: any, env: any, corsHeaders: any) 
     if (!thumbRef) objectPrefixes.push(`thumbnails/${videoId}/`);
     let deletedObjects = 0;
     const storage = getObjectStorage(env);
-    if (storage?.listObjectsPage) {
+    if (storage?.purgeObjectsByPrefix) {
+      for (const prefix of objectPrefixes) {
+        deletedObjects += await storage.purgeObjectsByPrefix(prefix);
+      }
+    } else if (storage?.listObjectsPage) {
       for (const prefix of objectPrefixes) {
         let cursor: string | undefined;
         do {
