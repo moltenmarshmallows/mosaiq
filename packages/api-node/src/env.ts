@@ -6,6 +6,7 @@ import {
   asR2Bucket,
   bucketNameFromS3Uri,
   createStorageProviderFromEnv,
+  type ObjectStorageProvider,
 } from '@vmp/storage/node';
 import { PostgresD1Adapter, resolveDatabaseUrl } from './bindings/db.js';
 import { InMemoryDurableObjectNamespace } from './bindings/durableObject.js';
@@ -39,6 +40,7 @@ export async function buildEnv(): Promise<CFEnvShape> {
   const kv = new PostgresKVAdapter(db);
 
   let bucketBinding: ReturnType<typeof asR2Bucket> | undefined;
+  let objectStorage: ObjectStorageProvider | undefined;
   const hasObjectStorageBucket = Boolean(
     process.env.S3_BUCKET_NAME?.trim() ||
       process.env.B2_BUCKET_NAME?.trim() ||
@@ -47,8 +49,8 @@ export async function buildEnv(): Promise<CFEnvShape> {
       bucketNameFromS3Uri(process.env.PACKAGE_OUTPUT_FOLDER),
   );
   if (hasObjectStorageBucket) {
-    const storage = createStorageProviderFromEnv();
-    bucketBinding = asR2Bucket(storage);
+    objectStorage = createStorageProviderFromEnv();
+    bucketBinding = asR2Bucket(objectStorage);
   }
 
   cachedDb = db;
@@ -79,6 +81,7 @@ export async function buildEnv(): Promise<CFEnvShape> {
     DB: db as unknown as D1Database,
     video_subscription_db: db as unknown as D1Database,
     BUCKET: bucketBinding,
+    ...(objectStorage?.id === 'b2' ? { STORAGE: objectStorage } : {}),
     RATE_LIMIT_KV: kv as unknown as KVNamespace,
     SEGMENT_RATE_LIMITER: new InMemoryDurableObjectNamespace(),
     CF_COLO: process.env.CF_COLO ?? 'DENO',
