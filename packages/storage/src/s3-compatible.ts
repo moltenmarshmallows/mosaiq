@@ -8,6 +8,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
+  ListObjectVersionsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -41,6 +42,8 @@ export interface S3CompatibleStorageOptions {
   requestHandler?: HttpHandler;
   /** Override S3 HTTP request timeout in ms (defaults to DEFAULT_S3_REQUEST_TIMEOUT_MS). */
   requestTimeoutMs?: number;
+  /** Delete every stored object version and delete marker (needed for always-versioned B2). */
+  deleteAllVersions?: boolean;
 }
 
 function createDefaultRequestHandler(requestTimeoutMs?: number): FetchHttpHandler {
@@ -107,15 +110,19 @@ function toObjectMetadata(
   };
 }
 
+type ObjectVersionRef = { Key: string; VersionId?: string; isDeleteMarker?: boolean };
+
 export class S3CompatibleStorageProvider implements ObjectStorageProvider {
   readonly id: string;
   private readonly client: S3Client;
   private readonly bucket: string;
+  private readonly deleteAllVersions: boolean;
 
   constructor(options: S3CompatibleStorageOptions) {
     if (!options.bucket) throw new Error('S3CompatibleStorageProvider requires bucket');
     this.id = options.id;
     this.bucket = options.bucket;
+    this.deleteAllVersions = options.deleteAllVersions ?? false;
     const credentials =
       options.accessKeyId && options.secretAccessKey
         ? { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey }
@@ -199,13 +206,63 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
   }
 
   async deleteObject(key: string): Promise<void> {
-    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (this.deleteAllVersions) {
+      await this.deleteObjects([key]);
+      return;
+    }
+    await this.deleteObjectRefs([{ Key: key }]);
   }
 
   async deleteObjects(keys: string[]): Promise<void> {
     if (keys.length === 0) return;
-    if (keys.length === 1) {
-      await this.deleteObject(keys[0]!);
+    if (this.deleteAllVersions) {
+      const refs = await this.listVersionRefsForKeys([...new Set(keys)]);
+      await this.deleteObjectRefs(refs);
+      return;
+    }
+    await this.deleteObjectRefs(keys.map((Key) => ({ Key })));
+  }
+
+  async purgeObjectsByPrefix(prefix: string): Promise<number> {
+    if (!this.deleteAllVersions) {
+      let deleted = 0;
+      let cursor: string | undefined;
+      do {
+        const page = await this.listObjectsPage({
+          prefix,
+          ...(cursor ? { cursor } : {}),
+        });
+        const refs = page.objects.map((object) => ({ Key: object.key }));
+        await this.deleteObjectRefs(refs);
+        deleted += refs.length;
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+      return deleted;
+    }
+    const refs = await this.listVersionRefsForPrefix(prefix);
+    await this.deleteObjectRefs(refs);
+    return refs.length;
+  }
+
+  private async deleteObjectRefs(refs: ObjectVersionRef[]): Promise<void> {
+    const versions = refs.filter((ref) => !ref.isDeleteMarker);
+    const deleteMarkers = refs.filter((ref) => ref.isDeleteMarker);
+    await this.deleteObjectRefBatch(versions);
+    await this.deleteObjectRefBatch(deleteMarkers);
+  }
+
+  private async deleteObjectRefBatch(refs: ObjectVersionRef[]): Promise<void> {
+    if (refs.length === 0) return;
+    if (refs.length === 1) {
+      const ref = refs[0];
+      if (!ref) return;
+      await this.client.send(
+        new DeleteObjectCommand({
+          Bucket: this.bucket,
+          Key: ref.Key,
+          ...(ref.VersionId ? { VersionId: ref.VersionId } : {}),
+        }),
+      );
       return;
     }
     const BATCH_SIZE = 1000;
@@ -214,12 +271,18 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
       Code?: string | undefined;
       Message?: string | undefined;
     }[] = [];
-    for (let offset = 0; offset < keys.length; offset += BATCH_SIZE) {
-      const batch = keys.slice(offset, offset + BATCH_SIZE);
+    for (let offset = 0; offset < refs.length; offset += BATCH_SIZE) {
+      const batch = refs.slice(offset, offset + BATCH_SIZE);
       const response = await this.client.send(
         new DeleteObjectsCommand({
           Bucket: this.bucket,
-          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: false },
+          Delete: {
+            Objects: batch.map(({ Key, VersionId }) => ({
+              Key,
+              ...(VersionId ? { VersionId } : {}),
+            })),
+            Quiet: false,
+          },
         }),
       );
       if (response.Errors?.length) errors.push(...response.Errors);
@@ -230,6 +293,53 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
         .join('; ');
       throw new Error(`S3 batch delete failed for ${errors.length} key(s): ${detail}`);
     }
+  }
+
+  private async listVersionRefsForKeys(keys: string[]): Promise<ObjectVersionRef[]> {
+    const nested = await Promise.all(
+      keys.map((key) => this.listVersionRefsForPrefix(key, new Set([key]))),
+    );
+    return nested.flat();
+  }
+
+  private async listVersionRefsForPrefix(
+    prefix: string,
+    keySet?: Set<string>,
+  ): Promise<ObjectVersionRef[]> {
+    const refs: ObjectVersionRef[] = [];
+    let keyMarker: string | undefined;
+    let versionIdMarker: string | undefined;
+    do {
+      const out = await this.client.send(
+        new ListObjectVersionsCommand({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          MaxKeys: 1000,
+          ...(keyMarker ? { KeyMarker: keyMarker } : {}),
+          ...(versionIdMarker ? { VersionIdMarker: versionIdMarker } : {}),
+        }),
+      );
+      for (const entry of out.Versions ?? []) {
+        if (entry.Key && (!keySet || keySet.has(entry.Key))) {
+          refs.push({
+            Key: entry.Key,
+            ...(entry.VersionId ? { VersionId: entry.VersionId } : {}),
+          });
+        }
+      }
+      for (const entry of out.DeleteMarkers ?? []) {
+        if (entry.Key && (!keySet || keySet.has(entry.Key))) {
+          refs.push({
+            Key: entry.Key,
+            isDeleteMarker: true,
+            ...(entry.VersionId ? { VersionId: entry.VersionId } : {}),
+          });
+        }
+      }
+      keyMarker = out.IsTruncated ? out.NextKeyMarker : undefined;
+      versionIdMarker = out.IsTruncated ? out.NextVersionIdMarker : undefined;
+    } while (keyMarker);
+    return refs;
   }
 
   async headObject(key: string): Promise<ObjectMetadata | null> {

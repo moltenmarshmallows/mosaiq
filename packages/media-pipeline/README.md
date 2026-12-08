@@ -71,7 +71,7 @@ b2 bucket update "$B2_BUCKET_NAME" allPrivate \
   --cors-rules '[{"corsRuleName":"mosaiq-browser-uploads","allowedOrigins":["https://staging.app.mosaiq.video","https://app.mosaiq.video"],"allowedOperations":["s3_put","s3_head","s3_get","s3_delete"],"allowedHeaders":["*"],"exposeHeaders":["ETag"],"maxAgeSeconds":3600}]'
 ```
 
-- Lifecycle: `bucket update --lifecycle-rules` **replaces** the whole rule list — merge new rules with existing ones (`b2 bucket get`) instead of clobbering them. `daysFromStartingToCancelingUnfinishedLargeFiles` abandons multipart uploads after 7 days (the only leak presigning can leave). Reclaiming completed uploads: add `{"fileNamePrefix":"videos/","daysFromHidingToDeleting":N}` when your retention policy allows it — the `fully_processed` callback deletes current `source.*` objects, but **sweeping current object keys does not remove hidden versions**; only a hide→delete rule or deleting by version ID reclaims that storage.
+- Lifecycle: `bucket update --lifecycle-rules` **replaces** the whole rule list — merge new rules with existing ones (`b2 bucket get`) instead of clobbering them. `daysFromStartingToCancelingUnfinishedLargeFiles` abandons multipart uploads after 7 days (the only leak presigning can leave). The app deletes B2 objects by version ID, so the B2 app key needs `listFiles` and `deleteFiles` in addition to read/write access. `{"fileNamePrefix":"videos/","daysFromHidingToDeleting":N}` remains a useful safety net for versions hidden before version-aware deletion shipped.
 - CORS: **required** for the browser PUTs to B2's S3 endpoint and for reading the `ETag` back. The rule is named (`corsRuleName: mosaiq-browser-uploads`) — keep the same name on updates or B2 appends a duplicate rule.
 
 ### Observability
