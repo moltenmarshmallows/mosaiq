@@ -60,16 +60,13 @@ describe('S3CompatibleStorageProvider versioned delete', () => {
     assert.ok(bulk);
     assert.deepEqual(
       bulk.input.Delete?.Objects?.map((object) => `${object.Key}:${object.VersionId}`).sort(),
-      [
-        'videos/v1/master.m3u8:master-live',
-        'videos/v1/master.m3u8:master-marker',
-        'videos/v1/seg-1.m4s:seg-live',
-      ],
+      ['videos/v1/master.m3u8:master-live', 'videos/v1/seg-1.m4s:seg-live'],
     );
-    assert.equal(
-      sent.some((c) => c instanceof DeleteObjectCommand),
-      false,
+    const markerDelete = sent.find(
+      (c): c is DeleteObjectCommand => c instanceof DeleteObjectCommand,
     );
+    assert.equal(markerDelete?.input.Key, 'videos/v1/master.m3u8');
+    assert.equal(markerDelete?.input.VersionId, 'master-marker');
   });
 
   it('purges hidden objects and versions under a prefix', async () => {
@@ -112,8 +109,50 @@ describe('S3CompatibleStorageProvider versioned delete', () => {
     assert.deepEqual(bulk?.input.Delete?.Objects, [
       { Key: 'videos/v1/master.m3u8', VersionId: 'master-live' },
       { Key: 'videos/v1/source.mp4', VersionId: 'source-hidden' },
-      { Key: 'videos/v1/source.mp4', VersionId: 'source-marker' },
     ]);
+    const markerDelete = sent.find(
+      (c): c is DeleteObjectCommand => c instanceof DeleteObjectCommand,
+    );
+    assert.equal(markerDelete?.input.Key, 'videos/v1/source.mp4');
+    assert.equal(markerDelete?.input.VersionId, 'source-marker');
+  });
+
+  it('keeps delete markers when a data-version delete partially fails', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      async send(command: unknown) {
+        sent.push(command);
+        if (command instanceof ListObjectVersionsCommand) {
+          return {
+            IsTruncated: false,
+            Versions: [
+              { Key: 'videos/v1/a.ts', VersionId: 'a-data' },
+              { Key: 'videos/v1/b.ts', VersionId: 'b-data' },
+            ],
+            DeleteMarkers: [{ Key: 'videos/v1/a.ts', VersionId: 'a-marker' }],
+          };
+        }
+        if (command instanceof DeleteObjectsCommand) {
+          return {
+            Errors: [{ Key: 'videos/v1/a.ts', Code: 'AccessDenied', Message: 'locked' }],
+          };
+        }
+        return {};
+      },
+    } as unknown as S3Client;
+
+    await assert.rejects(
+      providerWithClient(client).purgeObjectsByPrefix('videos/v1/'),
+      /S3 batch delete failed/,
+    );
+
+    const markerDeleteSent = sent.some(
+      (command) =>
+        (command instanceof DeleteObjectCommand && command.input.VersionId === 'a-marker') ||
+        (command instanceof DeleteObjectsCommand &&
+          command.input.Delete?.Objects?.some((object) => object.VersionId === 'a-marker')),
+    );
+    assert.equal(markerDeleteSent, false);
   });
 
   it('uses the exact key when purging one object', async () => {

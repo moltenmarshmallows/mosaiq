@@ -106,7 +106,7 @@ function toObjectMetadata(
   };
 }
 
-type ObjectVersionRef = { Key: string; VersionId?: string };
+type ObjectVersionRef = { Key: string; VersionId?: string; isDeleteMarker?: boolean };
 
 export class S3CompatibleStorageProvider implements ObjectStorageProvider {
   readonly id: string;
@@ -241,6 +241,13 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
   }
 
   private async deleteObjectRefs(refs: ObjectVersionRef[]): Promise<void> {
+    const versions = refs.filter((ref) => !ref.isDeleteMarker);
+    const deleteMarkers = refs.filter((ref) => ref.isDeleteMarker);
+    await this.deleteObjectRefBatch(versions);
+    await this.deleteObjectRefBatch(deleteMarkers);
+  }
+
+  private async deleteObjectRefBatch(refs: ObjectVersionRef[]): Promise<void> {
     if (refs.length === 0) return;
     if (refs.length === 1) {
       const ref = refs[0];
@@ -308,10 +315,19 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
           ...(versionIdMarker ? { VersionIdMarker: versionIdMarker } : {}),
         }),
       );
-      for (const entry of [...(out.Versions ?? []), ...(out.DeleteMarkers ?? [])]) {
+      for (const entry of out.Versions ?? []) {
         if (entry.Key && (!keySet || keySet.has(entry.Key))) {
           refs.push({
             Key: entry.Key,
+            ...(entry.VersionId ? { VersionId: entry.VersionId } : {}),
+          });
+        }
+      }
+      for (const entry of out.DeleteMarkers ?? []) {
+        if (entry.Key && (!keySet || keySet.has(entry.Key))) {
+          refs.push({
+            Key: entry.Key,
+            isDeleteMarker: true,
             ...(entry.VersionId ? { VersionId: entry.VersionId } : {}),
           });
         }
