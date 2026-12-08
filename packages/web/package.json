@@ -22,7 +22,7 @@
     "@moq/signals": "^0.22.0",
     "@moq/watch": "^0.22.0",
     "@nuxtjs/color-mode": "^4.0.0",
-    "@posthog/nuxt": "^1.7.91",
+    "@posthog/nuxt": "^2.0.0",
     "@sentry/nuxt": "^11.0.0",
     "@stripe/stripe-js": "^10.0.0",
     "@tiptap/core": "^3.33.1",
