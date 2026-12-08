@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { S3Client } from '@aws-sdk/client-s3';
-import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import type { R2Bucket } from '@cloudflare/workers-types';
 import { wrapR2Bucket } from '../src/r2-binding.js';
 import { S3CompatibleStorageProvider } from '../src/s3-compatible.js';
@@ -93,5 +93,34 @@ describe('S3CompatibleStorageProvider getObject', () => {
 
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.input.Range, 'bytes=100-149');
+  });
+});
+
+describe('S3CompatibleStorageProvider putObject', () => {
+  it('accepts ArrayBuffer bodies (ObjectStorageProvider contract)', async () => {
+    const sent: PutObjectCommand[] = [];
+    const mockClient = {
+      async send(command: PutObjectCommand) {
+        sent.push(command);
+        return {};
+      },
+    };
+
+    const provider = new S3CompatibleStorageProvider({
+      id: 'test',
+      bucket: 'test-bucket',
+      client: mockClient as unknown as S3Client,
+    });
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    await provider.putObject('thumbnails/video-1/large.jpg', bytes.buffer as ArrayBuffer, {
+      contentType: 'image/jpeg',
+    });
+
+    assert.equal(sent.length, 1);
+    const input = sent[0]!.input;
+    assert.ok(input.Body instanceof Uint8Array);
+    assert.deepEqual([...(input.Body as Uint8Array)], [1, 2, 3, 4]);
+    assert.equal(input.ContentLength, 4);
+    assert.equal(input.ContentType, 'image/jpeg');
   });
 });

@@ -61,7 +61,10 @@ function bodyToWebStream(body: unknown): ReadableStream | null {
   return new Response(body as BodyInit).body;
 }
 
-function toS3PutBody(body: ReadableStream | Buffer | Uint8Array | string) {
+function toS3PutBody(body: ReadableStream | Buffer | Uint8Array | ArrayBuffer | string) {
+  if (body instanceof ArrayBuffer) {
+    return new Uint8Array(body);
+  }
   if (typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array) {
     return body;
   }
@@ -73,7 +76,7 @@ function toS3PutBody(body: ReadableStream | Buffer | Uint8Array | string) {
 }
 
 function resolveContentLength(
-  body: ReadableStream | Buffer | Uint8Array | string,
+  body: ReadableStream | Buffer | Uint8Array | ArrayBuffer | string,
   opts?: PutObjectOptions,
 ): number | undefined {
   if (opts?.contentLength != null) return opts.contentLength;
@@ -81,6 +84,7 @@ function resolveContentLength(
   // Prefer instanceof Uint8Array over Buffer.isBuffer: with @cloudflare/workers-types
   // loaded alongside @types/node, Buffer is typed as `any` and isBuffer stops narrowing.
   if (body instanceof Uint8Array) return body.byteLength;
+  if (body instanceof ArrayBuffer) return body.byteLength;
   return undefined;
 }
 
@@ -177,7 +181,7 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
 
   async putObject(
     key: string,
-    body: ReadableStream | Buffer | Uint8Array | string,
+    body: ReadableStream | Buffer | Uint8Array | ArrayBuffer | string,
     opts?: PutObjectOptions,
   ): Promise<void> {
     const contentLength = resolveContentLength(body, opts);

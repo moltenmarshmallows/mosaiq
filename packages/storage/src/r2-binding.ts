@@ -45,7 +45,7 @@ export class R2BindingStorageProvider implements ObjectStorageProvider {
 
   async putObject(
     key: string,
-    body: ReadableStream | Buffer | Uint8Array | string,
+    body: ReadableStream | Buffer | Uint8Array | ArrayBuffer | string,
     opts?: PutObjectOptions,
   ): Promise<void> {
     await this.bucket.put(key, body as Parameters<R2Bucket['put']>[1], {
