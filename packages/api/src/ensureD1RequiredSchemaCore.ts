@@ -155,6 +155,20 @@ export async function ensureD1RequiredSchemaCore(
     'ALTER TABLE videos ADD COLUMN pipeline_mode TEXT;',
     'ensure_schema_add_video_pipeline_mode',
   );
+  await ensureColumn(
+    db,
+    'videos',
+    'encoding_progress',
+    'ALTER TABLE videos ADD COLUMN encoding_progress REAL;',
+    'ensure_schema_add_video_encoding_progress',
+  );
+  await ensureColumn(
+    db,
+    'videos',
+    'hls_renditions',
+    'ALTER TABLE videos ADD COLUMN hls_renditions TEXT;',
+    'ensure_schema_add_video_hls_renditions',
+  );
 
   try {
     await db.exec(

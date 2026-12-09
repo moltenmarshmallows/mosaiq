@@ -292,6 +292,12 @@ export async function submitRenditionJobs(options: {
   inputPath: string;
   outputDir: string;
   isCancelled?: () => boolean;
+  onProgress?: (
+    jobId: string,
+    rendition: EncoreRenditionKey,
+    progress: number,
+    total: number,
+  ) => void;
 }): Promise<{ rendition: EncoreRenditionKey; jobId: string }[]> {
   const submitted: { rendition: EncoreRenditionKey; jobId: string }[] = [];
   for (const rendition of Object.keys(ENCORE_PROFILES) as EncoreRenditionKey[]) {
@@ -319,7 +325,13 @@ export async function submitRenditionJobs(options: {
     submitted.push({ rendition, jobId });
   }
   await Promise.all(
-    submitted.map(({ jobId }) => waitForEncoreJob(jobId, { isCancelled: options.isCancelled })),
+    submitted.map(({ jobId, rendition }) =>
+      waitForEncoreJob(jobId, {
+        isCancelled: options.isCancelled,
+        onProgress: (progress) =>
+          options.onProgress?.(jobId, rendition, progress, submitted.length),
+      }),
+    ),
   );
   return submitted;
 }
