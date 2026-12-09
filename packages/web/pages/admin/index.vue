@@ -6120,7 +6120,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     );
     videoUploadFile.value = null;
     await loadVideos();
-    if (result.videoId) startEncodingPoll(result.videoId);
+    if (result.videoId && !disposed) startEncodingPoll(result.videoId);
   };
 
   // Encode progress for the just-finished upload — polled until the pipeline
@@ -6159,12 +6159,25 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
           videoId,
           pct: typeof d.encoding_progress === 'number' ? Math.round(d.encoding_progress) : null,
         };
-        // processed-with-no-progress means an old pipeline sent no callbacks —
-        // nothing more will arrive, so stop polling.
+        // preview_ready reports processed while the ladder is still encoding —
+        // only 100% progress or a complete rendition set mean done. The third
+        // branch covers old pipelines that send no callbacks at all.
+        let renditions: string[] = [];
+        try {
+          const parsed = JSON.parse(d.hls_renditions ?? '[]');
+          if (Array.isArray(parsed)) renditions = parsed;
+        } catch {
+          /* malformed value — treat as no renditions reported */
+        }
         const done =
           (d.encoding_progress ?? 0) >= 100 ||
-          (d.status === 'processed' && d.encoding_progress == null);
-        if (done) stopEncodingPoll();
+          RENDITION_ORDER.every((r) => renditions.includes(r)) ||
+          (d.status === 'processed' && d.encoding_progress == null && renditions.length === 0);
+        if (done) {
+          stopEncodingPoll();
+          // Packaged media exists now — refresh the row's r2_exists/eligibility.
+          void loadVideos();
+        }
       } catch {
         /* next tick retries */
       }
@@ -6208,7 +6221,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
         cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
       };
     }
-    if (video.r2_exists === false) {
+    if (video.r2_exists === false && videoRenditions(video).size === 0) {
       return {
         label: '⚠ Processed media missing',
         cls: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300',
@@ -6218,10 +6231,19 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   };
 
   // Keep in-flight rows live: poll the light per-video endpoint for every
-  // upload still in draft/processing so pills light up as renditions land.
+  // upload still in draft/processing — or past preview_ready but under 100%,
+  // since status flips to 'processed' while the ladder is still encoding —
+  // so pills light up as renditions land.
   let mediaPollTimer: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
   const pollInFlightVideos = async () => {
-    const inFlight = uploads.value.filter((v) => v.status === 'draft' || v.status === 'processing');
+    const inFlight = uploads.value.filter(
+      (v) =>
+        v.status === 'draft' ||
+        v.status === 'processing' ||
+        (typeof v.encoding_progress === 'number' && v.encoding_progress < 100),
+    );
+    let completed = false;
     await Promise.all(
       inFlight.map(async (v) => {
         try {
@@ -6235,16 +6257,21 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
             encoding_progress?: number | null;
             hls_renditions?: string | null;
           };
+          const wasProcessed = v.status === 'processed';
           v.status = d.status ?? v.status;
           v.hls_renditions = d.hls_renditions ?? v.hls_renditions;
           if (typeof d.encoding_progress === 'number') {
             v.encoding_progress = d.encoding_progress;
           }
+          if (!wasProcessed && v.status === 'processed') completed = true;
         } catch {
           /* next tick retries */
         }
       }),
     );
+    // A processed transition means packaged media exists — the list refresh
+    // picks up r2_exists/picker eligibility without probing storage per row.
+    if (completed) void loadVideos();
   };
 
   const handleVideoUploadPick = async (event: Event) => {
@@ -6284,10 +6311,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     if (!file) return;
     stopEncodingPoll();
     encodingProgress.value = null;
-    videoUploadFile.value = null;
     try {
       await videoUpload.abort(file);
+      videoUploadFile.value = null;
     } catch {
+      // File ref stays so the user can retry cancel or resume the same upload.
       showToast('error', 'Could not cancel the upload — it may still be resumable.');
     }
   };
@@ -9409,10 +9437,12 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
 
   onMounted(async () => {
     await reloadAll();
-    mediaPollTimer = setInterval(() => void pollInFlightVideos(), 15_000);
+    // reloadAll may outlive the component — don't start timers post-unmount.
+    if (!disposed) mediaPollTimer = setInterval(() => void pollInFlightVideos(), 15_000);
   });
 
   onUnmounted(() => {
+    disposed = true;
     window.removeEventListener('keydown', onConfirmModalKeydown);
     window.removeEventListener('keydown', onSwapModalKeydown);
     window.removeEventListener('keydown', onScheduleModalKeydown);

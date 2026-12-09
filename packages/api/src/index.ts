@@ -1925,13 +1925,15 @@ async function handleVideoAccess(
         : null;
     // mediaFound=false means the entrypoint is a synthetic master.m3u8 that
     // would 404 — prefer the real uploaded source whenever no media exists.
-    // Token is minted full-access for all viewers: a progressive MP4 can't be
-    // segment-truncated server-side; the client-side paywall gates preview.
-    // status='draft' means the multipart session exists but hasn't committed —
-    // raw_source_key alone is not proof of a playable object.
+    // Token is minted full-access: a progressive MP4 can't be segment-truncated
+    // server-side, so it only goes to viewers entitled to the whole video —
+    // preview-limited viewers wait for the packaged HLS. status='draft' means
+    // the multipart session exists but hasn't committed — raw_source_key
+    // alone is not proof of a playable object.
     const sourceCommitted = Boolean(rawSourceKey) && video?.status !== 'draft';
     if (
       sourceCommitted &&
+      hasPremiumAccess &&
       (!playlistUrl || !mediaFound) &&
       allowAnonymousPlayable &&
       env.JWT_SECRET

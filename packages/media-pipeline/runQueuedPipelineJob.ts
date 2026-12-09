@@ -115,9 +115,8 @@ function ladderSplitMode(): 'job' | 'renditions' {
     : 'job';
 }
 
-/** Encore reports progress as a percent; tolerate a 0–1 fraction too. */
-const encoreFraction = (progress: number): number =>
-  Math.min(1, Math.max(0, progress > 1 ? progress / 100 : progress));
+/** Encore reports progress as an integer percent (0–100). */
+const encoreFraction = (progress: number): number => Math.min(1, Math.max(0, progress / 100));
 
 /** Overall-progress window: phase1 (720p preview) covers the first half of a
  * fast-lane run, the ladder covers the second; a full-ladder-only run spans

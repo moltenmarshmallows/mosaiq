@@ -128,7 +128,7 @@ heartbeat_loop() {
       mem_pct=$(awk '/MemTotal:/{t=$2}/MemAvailable:/{a=$2}END{if(t>0)printf "%.1f",(t-a)/t*100;else print 0}' /proc/meminfo 2>/dev/null || echo 0)
       gpu_util=null
       if [ "$GPU_BACKEND" = "nvenc" ] && command -v nvidia-smi >/dev/null 2>&1; then
-        gpu_util=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -dc '0-9.' || true)
+        gpu_util=$(timeout 5 nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -dc '0-9.' || true)
         [ -n "$gpu_util" ] || gpu_util=null
       fi
       # jq-encoded — a quote/backslash in WORKER_ID or VMP_WORKER_VERSION must

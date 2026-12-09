@@ -224,11 +224,15 @@ export function useAdminVideoUpload(
         if (sessionInvalid) throw new Error('upload session invalidated');
         const blob = file.slice((partNumber - 1) * s.partSize, partNumber * s.partSize);
         for (let attempt = 0; ; attempt++) {
+          // Pause/cancel during the backoff or the presign must not launch
+          // another PUT — finished parts stay saved for resume either way.
+          if (paused || cancelled) throw PAUSED;
           inFlight.set(partNumber, 0);
           try {
             const { url } = await apiFetch(
               `/api/admin/videos/uploads/${s.videoId}/part?uploadId=${encodeURIComponent(s.uploadId)}&partNumber=${partNumber}`,
             );
+            if (paused || cancelled) throw PAUSED;
             const etag = await putPart(url, blob, (loaded) => {
               inFlight.set(partNumber, loaded);
               progress.value = { ...progress.value, bytesSent: sent() };
@@ -286,9 +290,10 @@ export function useAdminVideoUpload(
         }),
       );
       if (paused || cancelled) {
-        // Paused: saved parts resume via a later upload(). Cancelled: abort()
-        // owns the progress state — don't clobber its reset.
-        if (!cancelled && (await loadSession(file))) {
+        // Paused: saved parts resume via a later upload() — the in-memory `s`
+        // still holds them even if localStorage was unavailable. Cancelled:
+        // abort() owns the progress state — don't clobber its reset.
+        if (!cancelled) {
           progress.value = { ...progress.value, state: 'paused' };
           return { videoId: s.videoId, paused: true };
         }
@@ -376,11 +381,13 @@ export function useAdminVideoUpload(
       });
     } catch (err) {
       // Confirmed gone server-side → drop the local session; any other failure
-      // keeps it so a later abort or resume can still reach the same upload.
+      // keeps it so a later abort or resume can still reach the same upload —
+      // mark it paused rather than leaving the banner stuck on 'uploading'.
       const e = err as Error & { status?: number; code?: string };
       if (e.status === 404 || e.code === 'not_found') {
         clearSession(file);
       } else {
+        progress.value = { ...progress.value, state: 'paused' };
         throw err;
       }
     }

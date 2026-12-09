@@ -256,38 +256,29 @@ export async function handleVideoPipelineStatus(
       return jsonResponse({ ok: true }, 200, corsHeaders);
     }
 
-    // Union-merge reported renditions — a redelivered preview_ready after
-    // fully_processed must not shrink the ladder back to ['720p'].
-    let renditionsJson: string | null = null;
-    if (availableRenditions.length > 0) {
-      const cur = (await db
-        .prepare('SELECT hls_renditions FROM videos WHERE id = ?')
-        .bind(videoId)
-        .first()) as { hls_renditions?: string | null } | null;
-      let prior: string[] = [];
-      try {
-        const parsed = JSON.parse(cur?.hls_renditions ?? '[]');
-        if (Array.isArray(parsed)) prior = parsed.filter((r) => KNOWN_RENDITIONS.has(r));
-      } catch {
-        /* malformed column value — overwrite with the reported set */
-      }
-      renditionsJson = JSON.stringify([...new Set([...prior, ...availableRenditions])]);
-    }
-
-    await db
-      .prepare(
-        `UPDATE videos SET status = 'processed', updated_at = CURRENT_TIMESTAMP${
-          clearRawKey ? ', raw_source_key = NULL' : ''
-        }${progressPct != null ? ', encoding_progress = 100' : ''} WHERE id = ?`,
-      )
-      .bind(videoId)
+    // One statement: status, terminal progress, and the rendition ladder land
+    // atomically — a poll can never observe processed/100 with stale pills.
+    // json_each unions the reported set with whatever is already stored, so a
+    // redelivered preview_ready can't shrink the ladder back to ['720p']
+    // (json_each(NULL) yields no rows — prior values only need exist).
+    const mergeRenditions = availableRenditions.length > 0;
+    const stmt = db.prepare(
+      `UPDATE videos SET status = 'processed', updated_at = CURRENT_TIMESTAMP${
+        clearRawKey ? ', raw_source_key = NULL' : ''
+      }${progressPct != null ? ', encoding_progress = 100' : ''}${
+        mergeRenditions
+          ? `, hls_renditions = (SELECT json_group_array(value) FROM (
+              SELECT value FROM json_each(
+                CASE WHEN json_valid(videos.hls_renditions) THEN videos.hls_renditions ELSE '[]' END
+              )
+              UNION SELECT value FROM json_each(?)
+            ))`
+          : ''
+      } WHERE id = ?`,
+    );
+    await stmt
+      .bind(...(mergeRenditions ? [JSON.stringify(availableRenditions), videoId] : [videoId]))
       .run();
-    if (renditionsJson != null) {
-      await db
-        .prepare('UPDATE videos SET hls_renditions = ? WHERE id = ?')
-        .bind(renditionsJson, videoId)
-        .run();
-    }
 
     log({ service: 'pipeline', event: 'pipeline_status_updated', video_id: videoId, stage });
 

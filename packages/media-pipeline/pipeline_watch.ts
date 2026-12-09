@@ -636,18 +636,22 @@ function maybeNotifyEncodingProgress(videoId: string, overallProgress: number): 
   const pct = Math.min(100, Math.max(0, Math.round(overallProgress * 100)));
   const last = apiProgressSent.get(videoId);
   if (last && (Date.now() - last.at < 15_000 || pct === last.pct)) return;
-  apiProgressSent.set(videoId, { at: Date.now(), pct });
+  const sent = { at: Date.now(), pct };
+  apiProgressSent.set(videoId, sent);
   postPipelineStatus(videoId, {
     event: 'pipeline_status_update',
     videoId,
     stage: 'encoding',
     progressPct: pct,
     timestamp: new Date().toISOString(),
-  }).catch((err) =>
+  }).catch((err) => {
+    // A failed POST must not suppress a later tick at the same pct — drop the
+    // marker only if it's still ours (a newer send may already have replaced it).
+    if (apiProgressSent.get(videoId) === sent) apiProgressSent.delete(videoId);
     log(
       `⚠️ ${videoId}: encoding progress callback failed: ${err instanceof Error ? err.message : String(err)}`,
-    ),
-  );
+    );
+  });
 }
 
 async function completePipelineSuccess(

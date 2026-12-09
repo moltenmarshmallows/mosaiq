@@ -80,6 +80,22 @@ else
     "ALTER TABLE videos ADD COLUMN pipeline_mode TEXT;"
 fi
 
+if column_exists videos encoding_progress; then
+  echo "[ensure-d1] videos.encoding_progress already present"
+else
+  echo "[ensure-d1] adding videos.encoding_progress"
+  npx wrangler d1 execute "$DB_NAME" "$MODE_FLAG" --command \
+    "ALTER TABLE videos ADD COLUMN encoding_progress REAL;"
+fi
+
+if column_exists videos hls_renditions; then
+  echo "[ensure-d1] videos.hls_renditions already present"
+else
+  echo "[ensure-d1] adding videos.hls_renditions"
+  npx wrangler d1 execute "$DB_NAME" "$MODE_FLAG" --command \
+    "ALTER TABLE videos ADD COLUMN hls_renditions TEXT;"
+fi
+
 # Partial index is optional; ignore failure if the column was just added on a
 # dialect that rejects IF NOT EXISTS on indexes (D1 accepts it).
 npx wrangler d1 execute "$DB_NAME" "$MODE_FLAG" --command \
@@ -117,6 +133,12 @@ if column_exists videos raw_source_key; then
 fi
 if column_exists videos pipeline_mode; then
   migration_stamp "0070_video_pipeline_mode.sql"
+fi
+if column_exists videos encoding_progress; then
+  migration_stamp "0071_video_encoding_progress.sql"
+fi
+if column_exists videos hls_renditions; then
+  migration_stamp "0072_video_hls_renditions.sql"
 fi
 
 echo "[ensure-d1] done"

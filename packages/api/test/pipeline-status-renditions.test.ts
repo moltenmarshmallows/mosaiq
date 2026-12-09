@@ -18,7 +18,6 @@ function fakeDb(row: VideoRow) {
           return {
             async first() {
               if (sql.includes('SELECT id FROM videos')) return { id: VIDEO_ID };
-              if (sql.includes('hls_renditions')) return { hls_renditions: row.hls_renditions };
               if (sql.includes('raw_source_key')) return { raw_source_key: row.raw_source_key };
               return null;
             },
@@ -50,77 +49,56 @@ function signedRequest(body: object) {
 
 const env = (db: unknown) => ({ DB: db, VMP_API_PIPELINE_SECRET: SECRET }) as never;
 
-function renditionsWritten(updates: { sql: string; args: unknown[] }[]): string[] {
-  const hit = updates.find((u) => u.sql.includes('hls_renditions = ?'));
-  assert.ok(hit, 'expected an hls_renditions UPDATE');
-  return JSON.parse(String(hit.args[0])) as string[];
-}
+const post = (stage: string, availableRenditions?: string[]) =>
+  handleVideoPipelineStatus(
+    signedRequest({
+      event: 'pipeline_status_update',
+      videoId: VIDEO_ID,
+      stage,
+      ...(availableRenditions ? { availableRenditions } : {}),
+    }),
+    env(currentDb),
+    {},
+    VIDEO_ID,
+  );
+
+let currentDb: ReturnType<typeof fakeDb>;
 
 describe('handleVideoPipelineStatus renditions', () => {
-  it('stores the 720p preview rendition on preview_ready', async () => {
-    const db = fakeDb({ hls_renditions: null, raw_source_key: null });
-    const res = await handleVideoPipelineStatus(
-      signedRequest({
-        event: 'pipeline_status_update',
-        videoId: VIDEO_ID,
-        stage: 'preview_ready',
-        availableRenditions: ['720p'],
-      }),
-      env(db),
-      {},
-      VIDEO_ID,
-    );
+  it('writes status and the reported rendition set in one UPDATE', async () => {
+    currentDb = fakeDb({ hls_renditions: null, raw_source_key: null });
+    const res = await post('preview_ready', ['720p']);
     assert.equal(res.status, 200);
-    assert.deepEqual(renditionsWritten(db.updates), ['720p']);
+    const updates = currentDb.updates.filter((u) => u.sql.includes('UPDATE videos SET'));
+    assert.equal(updates.length, 1, 'status + renditions must land in a single statement');
+    assert.ok(updates[0].sql.includes('hls_renditions'));
+    assert.deepEqual(JSON.parse(String(updates[0].args[0])), ['720p']);
   });
 
-  it('union-merges fully_processed renditions over the preview set', async () => {
-    const db = fakeDb({ hls_renditions: '["720p"]', raw_source_key: null });
-    const res = await handleVideoPipelineStatus(
-      signedRequest({
-        event: 'pipeline_status_update',
-        videoId: VIDEO_ID,
-        stage: 'fully_processed',
-        availableRenditions: ['1080p', '720p', '480p'],
-      }),
-      env(db),
-      {},
-      VIDEO_ID,
-    );
+  it('merges renditions via SQL UNION so a redelivery cannot shrink the ladder', async () => {
+    currentDb = fakeDb({ hls_renditions: '["1080p","720p","480p"]', raw_source_key: null });
+    const res = await post('preview_ready', ['720p']);
     assert.equal(res.status, 200);
-    assert.deepEqual(new Set(renditionsWritten(db.updates)), new Set(['1080p', '720p', '480p']));
+    const u = currentDb.updates.find((x) => x.sql.includes('UPDATE videos SET'));
+    assert.ok(u);
+    // The handler binds only the reported set — SQLite unions it with the
+    // stored column, so the merge itself can't be observed via a fakeDb.
+    assert.ok(u.sql.includes('UNION SELECT value FROM json_each(?)'));
+    assert.deepEqual(JSON.parse(String(u.args[0])), ['720p']);
   });
 
-  it('does not shrink the ladder on a redelivered preview_ready', async () => {
-    const db = fakeDb({ hls_renditions: '["1080p","720p","480p"]', raw_source_key: null });
-    const res = await handleVideoPipelineStatus(
-      signedRequest({
-        event: 'pipeline_status_update',
-        videoId: VIDEO_ID,
-        stage: 'preview_ready',
-        availableRenditions: ['720p'],
-      }),
-      env(db),
-      {},
-      VIDEO_ID,
-    );
+  it('skips the rendition clause entirely when none are reported', async () => {
+    currentDb = fakeDb({ hls_renditions: '["720p"]', raw_source_key: null });
+    const res = await post('fully_processed');
     assert.equal(res.status, 200);
-    assert.deepEqual(new Set(renditionsWritten(db.updates)), new Set(['1080p', '720p', '480p']));
+    const u = currentDb.updates.find((x) => x.sql.includes('UPDATE videos SET'));
+    assert.ok(u);
+    assert.ok(!u.sql.includes('hls_renditions'), 'no reported set must not touch the column');
   });
 
   it('rejects unknown rendition names', async () => {
-    const db = fakeDb({ hls_renditions: null, raw_source_key: null });
-    const res = await handleVideoPipelineStatus(
-      signedRequest({
-        event: 'pipeline_status_update',
-        videoId: VIDEO_ID,
-        stage: 'fully_processed',
-        availableRenditions: ['2160p'],
-      }),
-      env(db),
-      {},
-      VIDEO_ID,
-    );
+    currentDb = fakeDb({ hls_renditions: null, raw_source_key: null });
+    const res = await post('fully_processed', ['2160p']);
     assert.equal(res.status, 400);
     const body = (await res.json()) as { code?: string };
     assert.equal(body.code, 'invalid_renditions');
