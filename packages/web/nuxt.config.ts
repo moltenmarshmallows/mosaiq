@@ -17,7 +17,6 @@ if (posthogPublicKey && !process.env.NUXT_PUBLIC_POSTHOG_PUBLIC_KEY?.trim()) {
 }
 const posthogHost = (process.env.NUXT_PUBLIC_POSTHOG_HOST || 'https://eu.i.posthog.com').trim();
 const posthogProjectId = (process.env.POSTHOG_PROJECT_ID || '').trim();
-const posthogPersonalApiKey = (process.env.POSTHOG_PERSONAL_API_KEY || '').trim();
 /**
  * A1: register modular plugins when the build has credentials / capability;
  * Flagship (`isCompiled('posthog'|'gtm')`) gates capture and script load at runtime
@@ -26,9 +25,7 @@ const posthogPersonalApiKey = (process.env.POSTHOG_PERSONAL_API_KEY || '').trim(
 const posthogEnabled = Boolean(posthogPublicKey);
 const gtmCompiled = true;
 const pwaCompiled = true;
-const posthogSourcemapsEnabled = Boolean(
-  posthogEnabled && posthogProjectId && posthogPersonalApiKey,
-);
+const posthogSourcemapsEnabled = Boolean(posthogEnabled && posthogProjectId);
 
 function hostnameFromUrl(value: string): string | undefined {
   try {
@@ -130,7 +127,6 @@ export default defineNuxtConfig({
           sourcemaps: {
             enabled: posthogSourcemapsEnabled,
             projectId: posthogProjectId,
-            personalApiKey: posthogPersonalApiKey,
             releaseName: 'vmp-web',
             releaseVersion: buildInfo.gitCommit,
           },
