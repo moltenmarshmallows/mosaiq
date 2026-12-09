@@ -6291,6 +6291,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     videoUploadFileName.value = file.name;
     try {
       const resumed = await videoUpload.resume(file);
+      // Fingerprinting a big file takes seconds — a cancel (which clears
+      // videoUploadFile on success, sets videoUploadCancelling meanwhile) or
+      // a newer pick may have landed: a stale selection must not launch
+      // upload() with a fresh control.
+      if (videoUploadCancelling.value || videoUploadFile.value !== file) return;
       await finishVideoUpload(
         await videoUpload.upload(file, { pipelineMode: 'fast_lane' }),
         resumed,
