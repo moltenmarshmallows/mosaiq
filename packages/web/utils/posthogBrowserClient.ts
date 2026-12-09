@@ -1,9 +1,11 @@
+import { posthogBeforeSend } from '~/utils/posthogBeforeSend';
 import type { PostHogPersistenceClient } from '~/utils/posthogConsent';
 import { isPostHogFlagshipCompiled } from '~/utils/posthogFlagshipGate';
 
 export type PostHogIdentityClient = PostHogPersistenceClient & {
   __loaded?: boolean;
   reset?: () => void;
+  register?: (properties: Record<string, unknown>) => void;
   identify?: (distinctId: string, properties?: Record<string, unknown>) => void;
   setIdentity?: (distinctId: string, hash: string) => void;
   clearIdentity?: () => void;
@@ -37,6 +39,15 @@ export function getBrowserPostHog(): PostHogIdentityClient | undefined {
 /** True when posthog-js has finished init (safe to call identify / opt-in). */
 export function isBrowserPostHogReady(client: PostHogIdentityClient | undefined): boolean {
   return Boolean(client && client.__loaded);
+}
+
+export function configureBrowserPostHogRuntime(
+  client: PostHogIdentityClient,
+  environment: string,
+): void {
+  client.set_config?.({ before_send: posthogBeforeSend });
+  client.register?.({ $environment: environment });
+  client.opt_out_capturing?.();
 }
 
 /**

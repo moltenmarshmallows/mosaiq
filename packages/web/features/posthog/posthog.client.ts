@@ -5,7 +5,7 @@
  * Never destructure `identify` / `reset` / `setIdentity` off the client — they need `this`.
  * Flagship `posthog` must be compiled before identity sync runs.
  */
-import { getBrowserPostHog } from '~/utils/posthogBrowserClient';
+import { configureBrowserPostHogRuntime, getBrowserPostHog } from '~/utils/posthogBrowserClient';
 import { setPostHogFlagshipCompiled } from '~/utils/posthogFlagshipGate';
 import { syncPostHogIdentity } from '~/utils/posthogIdentity';
 import { isPostHogConfigured } from '~/utils/posthogPublicKey';
@@ -22,6 +22,12 @@ export default defineNuxtPlugin({
         );
       }
       return;
+    }
+
+    const initialClient = getBrowserPostHog();
+    if (initialClient) {
+      const deployTier = String(config.public.deployTier ?? 'development').trim() || 'development';
+      configureBrowserPostHogRuntime(initialClient, deployTier);
     }
 
     const { hydrate, isCompiled } = useDeploymentFeatures();
