@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 
 process.env.PACKAGING_POLL_MS = '500';
+process.env.PACKAGING_ENQUEUE_RETRY_MS = '750';
 
 const { registerAndEnqueuePackaging } = await import('../packagingClient.js');
 const originalFetch = globalThis.fetch;
@@ -27,6 +28,17 @@ describe('registerAndEnqueuePackaging', () => {
     }) as typeof fetch;
 
     await registerAndEnqueuePackaging(registration);
+    assert.equal(calls, 2);
+  });
+
+  it('does not start another POST once the retry deadline is reached', async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return new Response('redis unavailable', { status: 502 });
+    }) as typeof fetch;
+
+    await assert.rejects(registerAndEnqueuePackaging(registration), /HTTP 502/);
     assert.equal(calls, 2);
   });
 

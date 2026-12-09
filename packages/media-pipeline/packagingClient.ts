@@ -27,7 +27,10 @@ const PACKAGING_FETCH_TIMEOUT_MS = Math.max(
   5_000,
   Number.parseInt(process.env.PACKAGING_FETCH_TIMEOUT_MS || '15000', 10) || 15_000,
 );
-const PACKAGING_ENQUEUE_RETRY_MS = 30_000;
+const PACKAGING_ENQUEUE_RETRY_MS = Math.max(
+  250,
+  Number.parseInt(process.env.PACKAGING_ENQUEUE_RETRY_MS || '30000', 10) || 30_000,
+);
 
 function packagingAuthHeaders(): Record<string, string> {
   if (!PACKAGING_SECRET) return {};
@@ -121,10 +124,13 @@ export async function registerAndEnqueuePackaging(reg: PackagingRegistration): P
       ) {
         throw err;
       }
+      const remainingMs = PACKAGING_ENQUEUE_RETRY_MS - (Date.now() - started);
       process.stderr.write(
         `[packaging] enqueue retry for ${reg.jobId}: ${err instanceof Error ? err.message : String(err)}\n`,
       );
-      await new Promise((r) => setTimeout(r, PACKAGING_POLL_MS));
+      await new Promise((r) => setTimeout(r, Math.min(PACKAGING_POLL_MS, remainingMs)));
+      if (Date.now() - started < PACKAGING_ENQUEUE_RETRY_MS) continue;
+      throw err;
     } finally {
       clearTimeout(timeout);
     }

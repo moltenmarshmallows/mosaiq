@@ -185,6 +185,17 @@ function httpStatusFromEncoreError(err: Error): number | null {
   return Number.isFinite(status) ? status : null;
 }
 
+function transportErrorCode(err: unknown): string | null {
+  let current = err;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current || typeof current !== 'object') return null;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
 function isTransientEncoreFetchError(err: unknown): boolean {
   if (err instanceof SyntaxError) return false;
   if (!(err instanceof Error)) return false;
@@ -194,6 +205,20 @@ function isTransientEncoreFetchError(err: unknown): boolean {
     if (status >= 500 && status <= 599) return true;
     if (status === 408 || status === 429) return true;
     return false;
+  }
+
+  const code = transportErrorCode(err);
+  if (
+    code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'EPIPE' ||
+    code === 'UND_ERR_SOCKET' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    code === 'UND_ERR_HEADERS_TIMEOUT' ||
+    code === 'UND_ERR_BODY_TIMEOUT'
+  ) {
+    return true;
   }
 
   const msg = err.message.toLowerCase();

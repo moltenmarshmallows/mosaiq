@@ -24,11 +24,12 @@ name: vmp-media-worker
 
 # Watchtower runs this inside each labelled container; the pipeline's per-job
 # .lock files are the update gate. Exit 75 = EX_TEMPFAIL (skip this cycle).
-# shortcut: assumes the default TMP_DIR_BASE; the per-container check is
+# TMP_DIR_BASE is interpolated from the compose environment and must stay under
+# /media so every container sees the same host path. The per-container check is
 # best-effort — a job can start just after it, and a crashed run can leave a
 # stale lock. Upgrade to pause/drain/update orchestration if either matters.
 x-transcoding-lock-labels: &transcoding-lock-labels
-  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=for f in /media/tmp/video_pipeline/*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
+  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=for f in ${TMP_DIR_BASE:-/media/tmp/video_pipeline}/*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
 
 x-worker-env: &worker-env
   # Redis requires a password (coordinator sets --requirepass) — same
