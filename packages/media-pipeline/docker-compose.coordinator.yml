@@ -23,6 +23,14 @@
 
 name: vmp-media-coordinator
 
+# Watchtower runs this inside each labelled container; the pipeline's per-job
+# .lock files are the update gate. Exit 75 = EX_TEMPFAIL (skip this cycle).
+# shortcut: assumes the default TMP_DIR_BASE; the per-container check is
+# best-effort — a job can start just after it, and a crashed run can leave a
+# stale lock. Upgrade to pause/drain/update orchestration if either matters.
+x-transcoding-lock-labels: &transcoding-lock-labels
+  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=for f in /media/tmp/video_pipeline/*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
+
 networks:
   vmp-media:
     name: vmp-media
@@ -39,8 +47,10 @@ services:
     environment:
       - WATCHTOWER_CLEANUP=true
       - WATCHTOWER_POLL_INTERVAL=3600
+      - WATCHTOWER_LIFECYCLE_HOOKS=true
   redis:
     image: redis:8.12-alpine
+    labels: *transcoding-lock-labels
     restart: unless-stopped
     networks: [vmp-media]
     environment:
@@ -62,6 +72,7 @@ services:
       ]
     volumes:
       - redis-data:/data
+      - ${ENCORE_MEDIA_MOUNT:-/mnt}/tmp/video_pipeline:/media/tmp/video_pipeline:ro
     ports:
       # Remote workers need Redis reachable — bind LAN only, not the internet.
       - "${VMP_REDIS_BIND:-127.0.0.1}:6379:6379"
@@ -72,6 +83,7 @@ services:
       retries: 10
 
   encore-web:
+    labels: *transcoding-lock-labels
     # Encore API + queue admin only. Encoding happens on worker nodes
     # (ENCORE_SETTINGS_POLL_DISABLED=true) so profiles can target real workers.
     image: ghcr.io/svt/encore-web:latest
@@ -97,6 +109,7 @@ services:
       - encore-shared-work:/shared/work
 
   vmp-supervisor:
+    labels: *transcoding-lock-labels
     image: ${VMP_SUPERVISOR_IMAGE:-ghcr.io/moltenmarshmallows/vmp-media-pipeline:latest}
     build:
       context: ../..
@@ -163,6 +176,7 @@ services:
       start_period: 60s
 
   encore-packager:
+    labels: *transcoding-lock-labels
     image: eyevinntechnology/encore-packager:latest
     restart: unless-stopped
     networks: [vmp-media]
@@ -193,6 +207,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   tusd:
+    labels: *transcoding-lock-labels
     # Resumable uploads → post-finish hook moves the file into the inbox.
     # Not exposed directly; the supervisor proxies /vmp/uploads → tusd /files
     # behind the dashboard secret.
