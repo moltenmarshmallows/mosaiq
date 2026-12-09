@@ -867,9 +867,9 @@
                                 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
                                 : 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
                             "
-                            >{{
-                              r
-                            }}</span
+                            :title="`${r} rendition ${videoRenditions(video).has(r) ? 'available' : 'not yet available'}`"
+                            :aria-label="`${r} rendition ${videoRenditions(video).has(r) ? 'available' : 'not yet available'}`"
+                            >{{ videoRenditions(video).has(r) ? '✓ ' : '' }}{{ r }}</span
                           >
                           <span
                             v-if="mediaStateBadge(video)"
@@ -4359,6 +4359,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     status?: string | null;
     encoding_progress?: number | null;
     hls_renditions?: string | null;
+    raw_source_key?: string | null;
     r2_exists: boolean | null;
     slug?: string | null;
     legacy_slug?: string | null;
@@ -6126,70 +6127,91 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     );
     videoUploadFile.value = null;
     await loadVideos();
-    if (result.videoId && !disposed) startEncodingPoll(result.videoId);
+    // Nothing is encoding when ingest delivery failed (the row is still
+    // pollable via the in-flight poller once retried). And a newer pick may
+    // have claimed the banner while loadVideos() was in flight — only start
+    // the poll if the selection is still clear.
+    if (
+      result.videoId &&
+      result.ingestDelivered !== false &&
+      !disposed &&
+      videoUploadFile.value === null
+    ) {
+      startEncodingPoll(result.videoId);
+    }
   };
 
   // Encode progress for the just-finished upload — polled until the pipeline
   // reports 100% (or the banner is dismissed). Polls a light per-video
   // endpoint, not the heavyweight video list.
   const encodingProgress = ref<{ videoId: string; pct: number | null } | null>(null);
-  let encodingPollTimer: ReturnType<typeof setInterval> | null = null;
+  let encodingPollTimer: ReturnType<typeof setTimeout> | null = null;
+  // Generation token: stop/replace bumps it so a response already in flight
+  // cannot write to the banner or row and cannot reschedule itself.
+  let encodingPollSeq = 0;
   const stopEncodingPoll = () => {
+    encodingPollSeq += 1;
     if (encodingPollTimer) {
-      clearInterval(encodingPollTimer);
+      clearTimeout(encodingPollTimer);
       encodingPollTimer = null;
     }
   };
   const startEncodingPoll = (videoId: string) => {
     stopEncodingPoll();
     encodingProgress.value = { videoId, pct: null };
+    const seq = encodingPollSeq;
     const poll = async () => {
       try {
         const res = await fetch(
           `${config.public.apiUrl}/api/admin/videos/${encodeURIComponent(videoId)}/encoding-progress`,
           { headers: authHeader() },
         );
-        if (!res.ok) return;
-        const d = (await res.json()) as {
-          status?: string;
-          encoding_progress?: number | null;
-          hls_renditions?: string | null;
-        };
-        if (encodingProgress.value?.videoId !== videoId) return; // stale poll after a new pick
-        const row = uploads.value.find((v) => v.id === videoId);
-        if (row) {
-          row.status = d.status ?? row.status;
-          row.hls_renditions = d.hls_renditions ?? row.hls_renditions;
-        }
-        encodingProgress.value = {
-          videoId,
-          pct: typeof d.encoding_progress === 'number' ? Math.round(d.encoding_progress) : null,
-        };
-        // preview_ready reports processed while the ladder is still encoding —
-        // only 100% progress or a complete rendition set mean done. The third
-        // branch covers old pipelines that send no callbacks at all.
-        let renditions: string[] = [];
-        try {
-          const parsed = JSON.parse(d.hls_renditions ?? '[]');
-          if (Array.isArray(parsed)) renditions = parsed;
-        } catch {
-          /* malformed value — treat as no renditions reported */
-        }
-        const done =
-          (d.encoding_progress ?? 0) >= 100 ||
-          RENDITION_ORDER.every((r) => renditions.includes(r)) ||
-          (d.status === 'processed' && d.encoding_progress == null && renditions.length === 0);
-        if (done) {
-          stopEncodingPoll();
-          // Packaged media exists now — refresh the row's r2_exists/eligibility.
-          void loadVideos();
+        if (res.ok) {
+          const d = (await res.json()) as {
+            status?: string;
+            encoding_progress?: number | null;
+            hls_renditions?: string | null;
+            raw_source_key?: string | null;
+          };
+          if (seq !== encodingPollSeq || encodingProgress.value?.videoId !== videoId) return;
+          const row = uploads.value.find((v) => v.id === videoId);
+          if (row) {
+            row.status = d.status ?? row.status;
+            row.hls_renditions = d.hls_renditions ?? row.hls_renditions;
+            if ('raw_source_key' in d) row.raw_source_key = d.raw_source_key ?? null;
+          }
+          encodingProgress.value = {
+            videoId,
+            pct: typeof d.encoding_progress === 'number' ? Math.round(d.encoding_progress) : null,
+          };
+          // preview_ready reports processed while the ladder is still encoding —
+          // only 100% progress or a complete rendition set mean done. The third
+          // branch covers old pipelines that send no callbacks at all.
+          let renditions: string[] = [];
+          try {
+            const parsed = JSON.parse(d.hls_renditions ?? '[]');
+            if (Array.isArray(parsed)) renditions = parsed;
+          } catch {
+            /* malformed value — treat as no renditions reported */
+          }
+          const done =
+            (d.encoding_progress ?? 0) >= 100 ||
+            RENDITION_ORDER.every((r) => renditions.includes(r)) ||
+            (d.status === 'processed' && d.encoding_progress == null && renditions.length === 0);
+          if (done) {
+            stopEncodingPoll();
+            // Packaged media exists now — refresh the row's r2_exists/eligibility.
+            void loadVideos();
+            return;
+          }
         }
       } catch {
         /* next tick retries */
       }
+      // Sequential, not interval-based: a slow request never overlaps the next.
+      if (seq === encodingPollSeq) encodingPollTimer = setTimeout(poll, 10_000);
     };
     void poll();
-    encodingPollTimer = setInterval(poll, 10_000);
   };
 
   // Rendition pills + media-state badge on each video row.
@@ -6216,6 +6238,14 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
 
   const mediaStateBadge = (video: Video): { label: string; cls: string } | null => {
     if (video.status === 'draft') {
+      // raw_source_key is set at upload-init and cleared by abort — a draft
+      // with no key means the source upload was cancelled, not in flight.
+      if (!video.raw_source_key) {
+        return {
+          label: '⊘ Upload cancelled',
+          cls: 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400',
+        };
+      }
       return {
         label: '⬆ Source uploading',
         cls: 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300',
@@ -6245,7 +6275,8 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   const pollInFlightVideos = async () => {
     const inFlight = uploads.value.filter(
       (v) =>
-        v.status === 'draft' ||
+        // draft + no raw key = cancelled upload — nothing left to poll.
+        (v.status === 'draft' && Boolean(v.raw_source_key)) ||
         v.status === 'processing' ||
         (typeof v.encoding_progress === 'number' && v.encoding_progress < 100),
     );
@@ -6262,10 +6293,12 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
             status?: string;
             encoding_progress?: number | null;
             hls_renditions?: string | null;
+            raw_source_key?: string | null;
           };
           const wasProcessed = v.status === 'processed';
           v.status = d.status ?? v.status;
           v.hls_renditions = d.hls_renditions ?? v.hls_renditions;
+          if ('raw_source_key' in d) v.raw_source_key = d.raw_source_key ?? null;
           if (typeof d.encoding_progress === 'number') {
             v.encoding_progress = d.encoding_progress;
           }
@@ -6341,6 +6374,11 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     try {
       await videoUpload.retryIngest(videoId);
       clearIngestPending(videoId);
+      // Encoding starts now — resume the banner poll if this upload still
+      // owns it (a newer upload sets a different videoId).
+      if (videoUploadProgress.value.videoId === videoId && !disposed) {
+        startEncodingPoll(videoId);
+      }
       showToast('success', 'Encoder notified — the video is queued for encoding.');
     } catch (err) {
       const e = err as Error & { status?: number; code?: string };
@@ -6375,7 +6413,12 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     };
   };
 
+  // Bumped by trashVideo so a list response that started before the delete
+  // cannot resurrect the removed row; also makes concurrent refreshes
+  // last-write-wins.
+  let videosListSeq = 0;
   const loadVideos = async () => {
+    const seq = ++videosListSeq;
     videosLoading.value = true;
     try {
       const res = await fetch(`${config.public.apiUrl}/api/admin/videos`, {
@@ -6386,6 +6429,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
         throw new Error(err.details || err.error || `HTTP ${res.status}`);
       }
       const data = await res.json();
+      if (seq !== videosListSeq) return;
       uploads.value = data.videos || [];
       for (const video of uploads.value) {
         // Background refreshes (post-upload, processed transitions) must not
@@ -8777,6 +8821,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
         const err = await res.json().catch(() => ({ error: 'Unknown error' }));
         throw new Error(err.error || `HTTP ${res.status}`);
       }
+      // Invalidate any in-flight loadVideos() so its pre-delete response
+      // cannot re-add this row.
+      videosListSeq += 1;
       uploads.value = uploads.value.filter((v) => v.id !== video.id);
       featuredSlots.value = featuredSlots.value.map((slot) =>
         slot?.id === video.id ? null : slot,

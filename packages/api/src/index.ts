@@ -690,7 +690,7 @@ const workerHandler = {
                 const encDb = getDatabaseBinding(env);
                 const encRow = await encDb
                   .prepare(
-                    'SELECT status, encoding_progress, hls_renditions FROM videos WHERE id = ?',
+                    'SELECT status, encoding_progress, hls_renditions, raw_source_key FROM videos WHERE id = ?',
                   )
                   .bind(encVideoId)
                   .first();
@@ -2762,7 +2762,7 @@ async function handleAdminVideosList(request: any, env: any, corsHeaders: any) {
       .prepare(`
       SELECT v.id, v.title, v.description, v.thumbnail_url, v.full_duration, v.preview_duration,
              v.upload_date, v.status, v.publish_status, v.published_at, v.updated_at, v.slug, v.legacy_slug,
-             v.scheduled_publish_at, v.notified_at, v.encoding_progress, v.hls_renditions,
+             v.scheduled_publish_at, v.notified_at, v.encoding_progress, v.hls_renditions, v.raw_source_key,
              vca.category_id, COALESCE(vvc.view_count, 0) AS total_views,
              ls.provider AS livestream_provider,
              ls.status AS livestream_status,
