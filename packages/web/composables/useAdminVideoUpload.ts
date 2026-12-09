@@ -374,11 +374,16 @@ export function useAdminVideoUpload(
   };
 
   const abort = async (file: File) => {
-    if (activeControl) activeControl.cancelled = true;
+    // Capture the owner at entry — a resumed upload() replaces activeControl,
+    // and this call's late cleanup must not wipe its session or banner.
+    const ctl = activeControl;
+    if (ctl) ctl.cancelled = true;
     pause();
     const s = await loadSession(file);
     if (!s) {
-      progress.value = { state: 'idle', bytesSent: 0, totalBytes: 0, videoId: null, error: null };
+      if (activeControl === ctl) {
+        progress.value = { state: 'idle', bytesSent: 0, totalBytes: 0, videoId: null, error: null };
+      }
       return;
     }
     try {
@@ -387,19 +392,22 @@ export function useAdminVideoUpload(
         body: JSON.stringify({ uploadId: s.uploadId }),
       });
     } catch (err) {
-      // Confirmed gone server-side → drop the local session; any other failure
-      // keeps it so a later abort or resume can still reach the same upload —
-      // mark it paused rather than leaving the banner stuck on 'uploading'.
+      // Confirmed gone server-side → fall through to cleanup; any other
+      // failure keeps the session so a later abort or resume can still reach
+      // the same upload — mark it paused rather than leaving the banner
+      // stuck on 'uploading'.
       const e = err as Error & { status?: number; code?: string };
-      if (e.status === 404 || e.code === 'not_found') {
-        clearSession(file);
-      } else {
-        progress.value = { ...progress.value, state: 'paused' };
+      if (!(e.status === 404 || e.code === 'not_found')) {
+        if (activeControl === ctl) progress.value = { ...progress.value, state: 'paused' };
         throw err;
       }
     }
-    clearSession(file);
-    progress.value = { state: 'idle', bytesSent: 0, totalBytes: 0, videoId: null, error: null };
+    // Only wipe the session when it's still the upload we just killed — a
+    // newer upload() may have created a different one for the same file.
+    if ((await loadSession(file))?.uploadId === s.uploadId) clearSession(file);
+    if (activeControl === ctl) {
+      progress.value = { state: 'idle', bytesSent: 0, totalBytes: 0, videoId: null, error: null };
+    }
   };
 
   return { upload, resume, pause, abort, retryIngest };

@@ -389,6 +389,7 @@
                 <button
                   type="button"
                   class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  :disabled="videoUploadCancelling"
                   @click="pauseVideoUpload"
                 >
                   pause
@@ -396,15 +397,17 @@
                 <button
                   type="button"
                   class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  :disabled="videoUploadCancelling"
                   @click="cancelVideoUpload"
                 >
-                  cancel
+                  {{ videoUploadCancelling ? 'cancelling…' : 'cancel' }}
                 </button>
               </template>
               <template v-else-if="videoUploadProgress.state === 'paused'">
                 <button
                   type="button"
                   class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  :disabled="videoUploadCancelling"
                   @click="resumeVideoUpload"
                 >
                   resume
@@ -412,9 +415,10 @@
                 <button
                   type="button"
                   class="shrink-0 underline text-gray-700 dark:text-gray-200"
+                  :disabled="videoUploadCancelling"
                   @click="cancelVideoUpload"
                 >
-                  cancel
+                  {{ videoUploadCancelling ? 'cancelling…' : 'cancel' }}
                 </button>
               </template>
               <button
@@ -4553,6 +4557,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   });
   const videoUploadFileName = ref('');
   const videoUploadFile = ref<File | null>(null);
+  const videoUploadCancelling = ref(false);
   // Video IDs whose ingest webhook failed — one localStorage key per video so
   // concurrent admin tabs can never clobber each other's pending set (a shared
   // array still races between one tab's read and its write).
@@ -6279,7 +6284,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!file || videoUploadCancelling.value) return;
     stopEncodingPoll();
     encodingProgress.value = null;
     videoUploadFile.value = file;
@@ -6299,7 +6304,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
 
   const resumeVideoUpload = async () => {
     const file = videoUploadFile.value;
-    if (!file) return;
+    if (!file || videoUploadCancelling.value) return;
     try {
       await finishVideoUpload(await videoUpload.upload(file, { pipelineMode: 'fast_lane' }), true);
     } catch {
@@ -6309,15 +6314,20 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
 
   const cancelVideoUpload = async () => {
     const file = videoUploadFile.value;
-    if (!file) return;
+    if (!file || videoUploadCancelling.value) return;
     stopEncodingPoll();
     encodingProgress.value = null;
+    // Block resume/new-pick until abort settles — starting an upload while
+    // the abort is in flight lets its late cleanup race the new session.
+    videoUploadCancelling.value = true;
     try {
       await videoUpload.abort(file);
       videoUploadFile.value = null;
     } catch {
       // File ref stays so the user can retry cancel or resume the same upload.
       showToast('error', 'Could not cancel the upload — it may still be resumable.');
+    } finally {
+      videoUploadCancelling.value = false;
     }
   };
 
@@ -8042,6 +8052,9 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
     try {
       layoutBlocks.value = assignGridPositions([...layoutBlocks.value]);
       const featuredVideoIds = featuredSlots.value.map((v) => v?.id).filter(Boolean);
+      const submittedLocks = Object.entries(previewLockByVideoId.value).map(
+        ([videoId, previewDuration]) => ({ videoId, previewDuration }),
+      );
       const [homepageRes, locksRes] = await Promise.all([
         fetch(`${config.public.apiUrl}/api/admin/homepage/content`, {
           method: 'PATCH',
@@ -8060,12 +8073,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
         fetch(`${config.public.apiUrl}/api/admin/preview-locks`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeader() },
-          body: JSON.stringify({
-            locks: Object.entries(previewLockByVideoId.value).map(([videoId, previewDuration]) => ({
-              videoId,
-              previewDuration,
-            })),
-          }),
+          body: JSON.stringify({ locks: submittedLocks }),
         }),
       ]);
       if (!homepageRes.ok) {
@@ -8075,6 +8083,17 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
       if (!locksRes.ok) {
         const err = await locksRes.json().catch(() => ({ error: `HTTP ${locksRes.status}` }));
         throw new Error(err.error || `Preview locks save failed (HTTP ${locksRes.status})`);
+      }
+      // Server clamps to MIN(full_duration, value) — reconcile the baseline
+      // and any draft untouched since submission to what was actually saved;
+      // drafts edited after submission keep the editor's newer value.
+      for (const { videoId, previewDuration } of submittedLocks) {
+        const full = uploads.value.find((v) => v.id === videoId)?.full_duration ?? 0;
+        const saved = full === 0 ? previewDuration : Math.min(full, previewDuration);
+        previewLockServerByVideoId.value[videoId] = saved;
+        if (previewLockByVideoId.value[videoId] === previewDuration) {
+          previewLockByVideoId.value[videoId] = saved;
+        }
       }
       const locksData = await locksRes.json().catch(() => ({}));
       const notify = locksData?.podcastPreviewNotify;
