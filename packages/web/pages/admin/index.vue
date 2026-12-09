@@ -6166,6 +6166,15 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
           `${config.public.apiUrl}/api/admin/videos/${encodeURIComponent(videoId)}/encoding-progress`,
           { headers: authHeader() },
         );
+        if (res.status === 404) {
+          // Row is gone (e.g. trashed mid-encode) — terminal; only touch the
+          // banner if this poll still owns it.
+          if (seq === encodingPollSeq && encodingProgress.value?.videoId === videoId) {
+            stopEncodingPoll();
+            encodingProgress.value = null;
+          }
+          return;
+        }
         if (res.ok) {
           const d = (await res.json()) as {
             status?: string;
