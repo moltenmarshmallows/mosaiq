@@ -2,7 +2,6 @@ import { fileURLToPath } from 'node:url';
 import { AUTH_URL_CREDENTIAL_PARAMS } from './utils/authUrlCredentials';
 import { readBuildInfoDefaults } from './utils/buildInfoSource';
 import { loadMonorepoRootEnv } from './utils/loadMonorepoRootEnv';
-import { posthogBeforeSend } from './utils/posthogBeforeSend';
 import { POSTHOG_CAPTURE_PAGELEAVE, POSTHOG_CAPTURE_PAGEVIEW } from './utils/posthogPageview';
 import { resolvePostHogPublicKeyFromEnv } from './utils/posthogPublicKey';
 import { parseEnvBoolean, parseTracesSampleRate } from './utils/sentryOptions';
@@ -118,19 +117,6 @@ export default defineNuxtConfig({
               network: false,
             },
             ...(posthogTracingHost ? { tracing_headers: [posthogTracingHost] } : {}),
-            before_send: posthogBeforeSend,
-            loaded: (posthog: {
-              register: (props: Record<string, unknown>) => void;
-              opt_in_capturing?: () => void;
-              opt_out_capturing?: () => void;
-              set_config?: (config: Record<string, unknown>) => void;
-              config?: { metrics?: Record<string, unknown> };
-            }) => {
-              posthog.register({ $environment: buildInfo.deployTier || 'development' });
-              // Stay opted out until Flagship `posthog` is confirmed compiled and consent
-              // plugins run (features/posthog/*). Avoids capture before hydration.
-              posthog.opt_out_capturing?.();
-            },
           },
           serverConfig: {
             // Autocapture reports every error Nitro sees, plain 404s included — bot
