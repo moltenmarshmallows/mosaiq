@@ -3,7 +3,17 @@ import type { ChildProcess } from 'node:child_process';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { checkEncoreHealth } from './encoreClient.js';
@@ -249,6 +259,7 @@ async function cleanupCancelledJob(
     // skipping it wedges the id (stale stopped flag/handle blocks re-drops).
     videoDurations.delete(videoId);
     progressEmitState.delete(videoId);
+    apiProgressSent.delete(videoId);
     jobHandles.delete(videoId);
     stoppedVideos.delete(videoId);
   }
@@ -376,6 +387,7 @@ function stageToProgressPhase(stage: PipelineStage): ProgressPhase {
 
 function emitPipelineProgress(payload: PipelineProgressPayload): void {
   process.stdout.write(`VMP_PIPELINE_PROGRESS\t${JSON.stringify(payload)}\n`);
+  maybeNotifyEncodingProgress(payload.videoId, payload.overallProgress);
 }
 
 function emitProgressCheckpoint(
@@ -538,6 +550,41 @@ async function probeSource(
   return { hasAudio, durationSec };
 }
 
+/** POST one signed pipeline-status payload; throws on non-2xx. */
+async function postPipelineStatus(
+  videoId: string,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  const rawBody = JSON.stringify(payload);
+  const url = `${VMP_API_BASE_URL}/api/admin/videos/${encodeURIComponent(videoId)}/pipeline-status`;
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signature = crypto
+    .createHmac('sha256', VMP_API_PIPELINE_SECRET)
+    .update(`${ts}.${rawBody}`, 'utf8')
+    .digest('hex');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), PIPELINE_CALLBACK_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-VMP-Signature': `sha256=${signature}`,
+        'X-VMP-Timestamp': ts,
+      },
+      body: rawBody,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status} ${text.slice(0, 200)}`);
+    }
+    return res;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function notifyVideoAvailable(
   videoId: string,
   stage: 'preview_ready' | 'fully_processed',
@@ -558,32 +605,10 @@ async function notifyVideoAvailable(
     availableRenditions,
     timestamp: new Date().toISOString(),
   };
-  const rawBody = JSON.stringify(payload);
-  const url = `${VMP_API_BASE_URL}/api/admin/videos/${encodeURIComponent(videoId)}/pipeline-status`;
 
   const attempt = async (retry: boolean): Promise<void> => {
-    const ts = String(Math.floor(Date.now() / 1000));
-    const signature = crypto
-      .createHmac('sha256', VMP_API_PIPELINE_SECRET)
-      .update(`${ts}.${rawBody}`, 'utf8')
-      .digest('hex');
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), PIPELINE_CALLBACK_TIMEOUT_MS);
     try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-VMP-Signature': `sha256=${signature}`,
-          'X-VMP-Timestamp': ts,
-        },
-        body: rawBody,
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`HTTP ${res.status} ${text.slice(0, 200)}`);
-      }
+      const res = await postPipelineStatus(videoId, payload);
       if (stage === 'preview_ready') {
         await emitTtp(videoId, 'api_minimal_publish_ready', { httpStatus: res.status });
       } else if (stage === 'fully_processed') {
@@ -597,12 +622,36 @@ async function notifyVideoAvailable(
         return attempt(true);
       }
       log(`⚠️ ${videoId}: pipeline status callback gave up (${stage}): ${msg}`);
-    } finally {
-      clearTimeout(timeout);
     }
   };
 
   await attempt(false);
+}
+
+/** Periodic encode-progress callbacks for the admin UI — throttled to one
+ * POST per 15s per video (fire-and-forget; the next tick retries anyway). */
+const apiProgressSent = new Map<string, { at: number; pct: number }>();
+function maybeNotifyEncodingProgress(videoId: string, overallProgress: number): void {
+  if (!VMP_API_BASE_URL || !VMP_API_PIPELINE_SECRET) return;
+  const pct = Math.min(100, Math.max(0, Math.round(overallProgress * 100)));
+  const last = apiProgressSent.get(videoId);
+  if (last && (Date.now() - last.at < 15_000 || pct === last.pct)) return;
+  const sent = { at: Date.now(), pct };
+  apiProgressSent.set(videoId, sent);
+  postPipelineStatus(videoId, {
+    event: 'pipeline_status_update',
+    videoId,
+    stage: 'encoding',
+    progressPct: pct,
+    timestamp: new Date().toISOString(),
+  }).catch((err) => {
+    // A failed POST must not suppress a later tick at the same pct — drop the
+    // marker only if it's still ours (a newer send may already have replaced it).
+    if (apiProgressSent.get(videoId) === sent) apiProgressSent.delete(videoId);
+    log(
+      `⚠️ ${videoId}: encoding progress callback failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
 }
 
 async function completePipelineSuccess(
@@ -637,6 +686,7 @@ async function completePipelineSuccess(
   }
   videoDurations.delete(videoId);
   progressEmitState.delete(videoId);
+  apiProgressSent.delete(videoId);
   jobHandles.delete(videoId);
   stoppedVideos.delete(videoId);
   // The input is gone — a same-name/id re-drop must be allowed through again.
@@ -714,7 +764,16 @@ async function processVideo(
   const lockFile = path.join(tmpDir, '.lock');
   activeRuns.add(videoId);
   try {
-    await processVideoBody(videoId, inputPath, tmpDir, doneFlag, lockFile, jobStartMs, source, pipelineMode);
+    await processVideoBody(
+      videoId,
+      inputPath,
+      tmpDir,
+      doneFlag,
+      lockFile,
+      jobStartMs,
+      source,
+      pipelineMode,
+    );
     return;
   } finally {
     activeRuns.delete(videoId);
@@ -801,6 +860,17 @@ async function processVideoBody(
         const pipelineStage = packagingStageToPipelineStage(packagingStage, subStage);
         emitPipelineEvent(videoId, pipelineStage, status as PipelineStatus, detail);
       },
+      emitProgress: (p) => {
+        const now = Date.now();
+        const last = progressEmitState.get(videoId);
+        // Encode polls every ~2s — coalesce jitter so the supervisor sees one
+        // row per real step, not one per poll tick.
+        if (last && now - last.lastAt < 2000 && p.overallProgress - last.lastOverall < 0.005) {
+          return;
+        }
+        emitPipelineProgress({ videoId, ...p });
+        progressEmitState.set(videoId, { lastAt: now, lastOverall: p.overallProgress });
+      },
       notifyVideoAvailable: (stage, renditions) =>
         notifyVideoAvailable(videoId, stage, renditions as RenditionKey[]),
     });
@@ -826,6 +896,7 @@ async function processVideoBody(
     await rm(lockFile, { force: true });
     videoDurations.delete(videoId);
     progressEmitState.delete(videoId);
+    apiProgressSent.delete(videoId);
     jobHandles.delete(videoId);
     stoppedVideos.delete(videoId);
     // Allow the same inbox UUID to be picked up again (restart or later rescan/retry).
@@ -1255,8 +1326,7 @@ async function startupScan(): Promise<void> {
     );
     settled.forEach((outcome, i) => {
       if (outcome.status === 'rejected' || outcome.value === false) {
-        const reason =
-          outcome.status === 'rejected' ? outcome.reason : 'intake not accepted';
+        const reason = outcome.status === 'rejected' ? outcome.reason : 'intake not accepted';
         log(`startup_scan skipped '${entries[i]}' (${watch.dir}): ${String(reason)}`);
       }
     });
@@ -1292,7 +1362,13 @@ function startWatcherForInbox(watch: InboxWatchConfig) {
       if (sp < 0) continue;
       const event = line.slice(0, sp);
       const file = line.slice(sp + 1);
-      void scheduleInboxIntake(file, watch.dir, watch.pipelineMode, 'watchfolder', event === 'MOVED_TO');
+      void scheduleInboxIntake(
+        file,
+        watch.dir,
+        watch.pipelineMode,
+        'watchfolder',
+        event === 'MOVED_TO',
+      );
     }
   };
   child.stdout.on('data', (chunk) => {
@@ -1405,9 +1481,7 @@ async function main() {
       `✅ inotify watcher started (${watchers.length} inbox${watchers.length === 1 ? '' : 'es'})`,
     );
   } catch (err) {
-    log(
-      `⚠️ inotify unavailable: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    log(`⚠️ inotify unavailable: ${err instanceof Error ? err.message : String(err)}`);
   }
   // Poll regardless: inotify never fires for files written over an NFS mount,
   // so an NFS inbox would silently drop every upload. Intake already dedupes
