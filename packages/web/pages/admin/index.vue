@@ -4532,6 +4532,7 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
   const saveMessage = ref('');
   const saveMessageClass = ref('');
   const previewLockByVideoId = ref<Record<string, number>>({});
+  const previewLockServerByVideoId = ref<Record<string, number>>({});
   const statusUpdating = ref<Record<string, boolean>>({});
   const scheduleTextDraft = ref<Record<string, string>>({});
   const publishedTextDraft = ref<Record<string, string>>({});
@@ -6372,7 +6373,14 @@ Response 429: rate limit exceeded — retry after the Retry-After header value (
       const data = await res.json();
       uploads.value = data.videos || [];
       for (const video of uploads.value) {
-        previewLockByVideoId.value[video.id] = video.preview_duration;
+        // Background refreshes (post-upload, processed transitions) must not
+        // clobber an unsaved edit — only re-init values that were never
+        // touched or still equal the last server value.
+        const draft = previewLockByVideoId.value[video.id];
+        if (draft === undefined || draft === previewLockServerByVideoId.value[video.id]) {
+          previewLockByVideoId.value[video.id] = video.preview_duration;
+        }
+        previewLockServerByVideoId.value[video.id] = video.preview_duration;
       }
     } catch (e: any) {
       saveMessage.value = `Failed to load videos: ${e.message}`;
