@@ -61,10 +61,6 @@ inputs:
     required: false
     default: ''
     description: Optional PostHog project ID for source-map upload.
-  posthog-personal-api-key:
-    required: false
-    default: ''
-    description: Optional PostHog personal API key for source-map upload (server-only).
   sentry-auth-token:
     required: false
     default: ''
@@ -140,7 +136,6 @@ runs:
         NUXT_PUBLIC_POSTHOG_PUBLIC_KEY: ${{ inputs.posthog-key || inputs.posthog-project-token }}
         NUXT_PUBLIC_POSTHOG_HOST: ${{ inputs.posthog-host }}
         POSTHOG_PROJECT_ID: ${{ inputs.posthog-project-id }}
-        POSTHOG_PERSONAL_API_KEY: ${{ inputs.posthog-personal-api-key }}
         SENTRY_AUTH_TOKEN: ${{ inputs.sentry-auth-token }}
         # Native deep-link association files (checklist S5); unset → both routes 404.
         MOBILE_ANDROID_SHA256_CERT_FINGERPRINTS: ${{ inputs.mobile-android-cert-fingerprints }}
