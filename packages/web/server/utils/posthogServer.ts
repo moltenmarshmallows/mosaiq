@@ -10,18 +10,28 @@ import { isPostHogConfigured } from '../../utils/posthogPublicKey';
 type RuntimeConfigLike = {
   public?: {
     posthog?: { publicKey?: string; host?: string };
+    posthogIngestHost?: string;
     deployTier?: string;
   };
 };
 
 let client: PostHog | undefined;
 
+export function resolveServerPostHogIngestHost(config: RuntimeConfigLike): string | undefined {
+  return (
+    (config.public?.posthogIngestHost || config.public?.posthog?.host || '').trim() || undefined
+  );
+}
+
 function resolveClient(config: RuntimeConfigLike): PostHog | null {
   if (!isPostHogConfigured(config)) return null;
   const publicKey = (config.public?.posthog?.publicKey ?? '').trim();
   if (!publicKey) return null;
-  const host = (config.public?.posthog?.host ?? '').trim() || undefined;
-  client ??= new PostHog(publicKey, { host, flushAt: 1, flushInterval: 0 });
+  client ??= new PostHog(publicKey, {
+    host: resolveServerPostHogIngestHost(config),
+    flushAt: 1,
+    flushInterval: 0,
+  });
   return client;
 }
 

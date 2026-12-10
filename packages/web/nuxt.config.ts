@@ -16,7 +16,9 @@ if (posthogPublicKey && !process.env.NUXT_PUBLIC_POSTHOG_PUBLIC_KEY?.trim()) {
   // Nuxt maps NUXT_PUBLIC_POSTHOG_PUBLIC_KEY → runtimeConfig.public.posthog.publicKey.
   process.env.NUXT_PUBLIC_POSTHOG_PUBLIC_KEY = posthogPublicKey;
 }
-const posthogIngestHost = (process.env.NUXT_PUBLIC_POSTHOG_HOST || 'https://eu.i.posthog.com').trim();
+const posthogIngestHost = (
+  process.env.NUXT_PUBLIC_POSTHOG_HOST || 'https://eu.i.posthog.com'
+).trim();
 // The module also uses `host` for hog sourcemap uploads. Keep that on the cloud app host
 // from posthog.json: custom ingestion proxies do not expose hog's OIDC token endpoint.
 const posthogCloudHost = posthogProjectConfig.host?.trim() || 'https://eu.posthog.com';
@@ -225,6 +227,8 @@ export default defineNuxtConfig({
       /** Full git SHA baked in at build time (staging footer shows short form). */
       gitCommit: buildInfo.gitCommit,
       gitRepoUrl: buildInfo.gitRepoUrl,
+      /** Ingestion endpoint for app-owned server PostHog clients; `@posthog/nuxt` overwrites `posthog.host`. */
+      posthogIngestHost,
       /** Baked PostHog project token when configured (Flagship `posthog` gates product use). */
       posthog: {
         publicKey: posthogEnabled ? posthogPublicKey : '',
