@@ -27,7 +27,7 @@ Dashboard: `http://127.0.0.1:8788` (secret = `VMP_SUPERVISOR_DASHBOARD_SECRET`).
 ### Scale out (LAN/cloud)
 
 1. On the worker host, mount the **same media tree** at the host path in `ENCORE_MEDIA_MOUNT` (default `/mnt` — set `ENCORE_MEDIA_MOUNT=/media` if you mounted NFS there). It is bind-mounted to `/media` inside containers — same paths everywhere is the contract.
-2. Copy `docker-compose.worker.yml` + `.env` over, set `VMP_COORDINATOR=<coordinator host/IP>` and `VMP_REDIS_BIND`/`VMP_UI_BIND` on the coordinator so Redis + supervisor are LAN-reachable.
+2. Copy `docker-compose.worker.yml` + `.env` over, set `VMP_COORDINATOR=<coordinator host/IP>` and `VMP_REDIS_BIND`/`VMP_UI_BIND` on the coordinator so Redis + supervisor are LAN-reachable. If the coordinator overrides `TMP_DIR_BASE`, set the same value in every worker `.env`; it must remain under `/media`.
 3. `docker network create vmp-media` once, then `docker compose -f docker-compose.worker.yml --env-file .env --profile nvidia up -d` (or `vaapi`, or plain CPU `worker`).
 
 Remote `--profile packager` instances need `PACKAGER_ENCORE_BASE_URL` + `PACKAGER_SUPERVISOR_BASE_URL` on the coordinator pointing at origins the worker host can resolve — with the Docker-name defaults they can only serve aggregate jobs.
