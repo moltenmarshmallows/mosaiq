@@ -25,12 +25,12 @@ name: vmp-media-coordinator
 
 # Watchtower runs this inside each labelled container; the pipeline's per-job
 # .lock files are the update gate. Exit 75 = EX_TEMPFAIL (skip this cycle).
-# TMP_DIR_BASE is interpolated from the compose environment and must stay under
+# TMP_DIR_BASE is read from each container environment and must stay under
 # /media so every container sees the same host path. The per-container check is
 # best-effort — a job can start just after it, and a crashed run can leave a
 # stale lock. Upgrade to pause/drain/update orchestration if either matters.
 x-transcoding-lock-labels: &transcoding-lock-labels
-  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=for f in "${TMP_DIR_BASE:-/media/tmp/video_pipeline}"/*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
+  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=for f in "$${TMP_DIR_BASE:-/media/tmp/video_pipeline}"/*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
 
 networks:
   vmp-media:
@@ -56,6 +56,7 @@ services:
     networks: [vmp-media]
     environment:
       VMP_REDIS_PASSWORD: ${VMP_REDIS_PASSWORD:?Set VMP_REDIS_PASSWORD in .env}
+      TMP_DIR_BASE: ${TMP_DIR_BASE:-/media/tmp/video_pipeline}
     # requirepass is mandatory: remote workers reach this port over LAN.
     # Coordinator targets amd64/arm64 — arm32 image variants exist but the
     # bundled modules are untested there.
@@ -97,6 +98,7 @@ services:
       - "${ENCORE_HTTP_BIND:-127.0.0.1}:8080:8080"
     environment:
       ENCORE_SETTINGS_REDIS_URI: redis://:${VMP_REDIS_PASSWORD:?Set VMP_REDIS_PASSWORD}@redis:6379
+      TMP_DIR_BASE: ${TMP_DIR_BASE:-/media/tmp/video_pipeline}
       ENCORE_SETTINGS_PROFILE_LOCATION: file:/profiles/profiles.yml
       ENCORE_SETTINGS_SHARED_WORK_DIR: /shared/work
       ENCORE_SETTINGS_CONCURRENCY: "3"
@@ -188,6 +190,7 @@ services:
         condition: service_healthy
     environment:
       REDIS_URL: redis://:${VMP_REDIS_PASSWORD:?Set VMP_REDIS_PASSWORD}@redis:6379
+      TMP_DIR_BASE: ${TMP_DIR_BASE:-/media/tmp/video_pipeline}
       REDIS_QUEUE: ${REDIS_QUEUE:-packaging-queue}
       CALLBACK_URL: ${PACKAGER_CALLBACK_URL:-http://vmp:${VMP_PACKAGER_SECRET:?Set VMP_PACKAGER_SECRET}@vmp-supervisor:8788/vmp/api}
       PACKAGE_OUTPUT_FOLDER: ${PACKAGE_OUTPUT_FOLDER:?Set PACKAGE_OUTPUT_FOLDER=s3://bucket/videos}
@@ -222,6 +225,8 @@ services:
       - -hooks-enabled-events=post-finish
       - -hooks-http-retry=3
       - -max-size=${TUSD_MAX_SIZE_BYTES:-21474836480}
+    environment:
+      TMP_DIR_BASE: ${TMP_DIR_BASE:-/media/tmp/video_pipeline}
     volumes:
       - ${ENCORE_MEDIA_MOUNT:-/mnt}:/media
 
