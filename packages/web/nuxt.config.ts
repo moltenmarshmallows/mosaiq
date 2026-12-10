@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import posthogProjectConfig from '../../posthog.json';
 import { AUTH_URL_CREDENTIAL_PARAMS } from './utils/authUrlCredentials';
 import { readBuildInfoDefaults } from './utils/buildInfoSource';
 import { loadMonorepoRootEnv } from './utils/loadMonorepoRootEnv';
@@ -15,7 +16,12 @@ if (posthogPublicKey && !process.env.NUXT_PUBLIC_POSTHOG_PUBLIC_KEY?.trim()) {
   // Nuxt maps NUXT_PUBLIC_POSTHOG_PUBLIC_KEY → runtimeConfig.public.posthog.publicKey.
   process.env.NUXT_PUBLIC_POSTHOG_PUBLIC_KEY = posthogPublicKey;
 }
-const posthogHost = (process.env.NUXT_PUBLIC_POSTHOG_HOST || 'https://eu.i.posthog.com').trim();
+const posthogIngestHost = (
+  process.env.NUXT_PUBLIC_POSTHOG_HOST || 'https://eu.i.posthog.com'
+).trim();
+// The module also uses `host` for hog sourcemap uploads. Keep that on the cloud app host
+// from posthog.json: custom ingestion proxies do not expose hog's OIDC token endpoint.
+const posthogCloudHost = posthogProjectConfig.host?.trim() || 'https://eu.posthog.com';
 const posthogProjectId = (process.env.POSTHOG_PROJECT_ID || '').trim();
 /**
  * A1: register modular plugins when the build has credentials / capability;
@@ -92,8 +98,9 @@ export default defineNuxtConfig({
     ? {
         posthogConfig: {
           publicKey: posthogPublicKey,
-          host: posthogHost,
+          host: posthogCloudHost,
           clientConfig: {
+            api_host: posthogIngestHost,
             person_profiles: 'identified_only',
             cookieless_mode: 'on_reject',
             defaults: '2026-05-30',
@@ -116,6 +123,7 @@ export default defineNuxtConfig({
             ...(posthogTracingHost ? { tracing_headers: [posthogTracingHost] } : {}),
           },
           serverConfig: {
+            host: posthogIngestHost,
             // Autocapture reports every error Nitro sees, plain 404s included — bot
             // probes for /.env & co. each opened their own error tracking issue (and
             // Linear ticket) and buried the real errors. The module has no filter hook
@@ -219,10 +227,12 @@ export default defineNuxtConfig({
       /** Full git SHA baked in at build time (staging footer shows short form). */
       gitCommit: buildInfo.gitCommit,
       gitRepoUrl: buildInfo.gitRepoUrl,
+      /** Ingestion endpoint for app-owned server PostHog clients; `@posthog/nuxt` overwrites `posthog.host`. */
+      posthogIngestHost,
       /** Baked PostHog project token when configured (Flagship `posthog` gates product use). */
       posthog: {
         publicKey: posthogEnabled ? posthogPublicKey : '',
-        host: posthogHost,
+        host: posthogIngestHost,
       },
     },
   },
