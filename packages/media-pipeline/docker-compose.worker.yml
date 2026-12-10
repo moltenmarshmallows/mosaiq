@@ -29,7 +29,7 @@ name: vmp-media-worker
 # best-effort — a job can start just after it, and a crashed run can leave a
 # stale lock. Upgrade to pause/drain/update orchestration if either matters.
 x-transcoding-lock-labels: &transcoding-lock-labels
-  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=for f in "$${TMP_DIR_BASE:-/media/tmp/video_pipeline}"/*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
+  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=d=$${TMP_DIR_BASE:-/media/tmp/video_pipeline}; while [ "$$d" != "$${d#[[:space:]]}" ]; do d=$${d#[[:space:]]}; done; while [ "$$d" != "$${d%[[:space:]]}" ]; do d=$${d%[[:space:]]}; done; for f in "$$d"/*/.lock "$$d"/.[!.]*/.lock "$$d"/..?*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
 
 x-worker-env: &worker-env
   # Redis requires a password (coordinator sets --requirepass) — same
