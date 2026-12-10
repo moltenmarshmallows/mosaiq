@@ -178,6 +178,61 @@ export async function getEncoreJob(jobId: string): Promise<EncoreJob> {
   return (await res.json()) as EncoreJob;
 }
 
+function httpStatusFromEncoreError(err: Error): number | null {
+  const match = err.message.match(/\bHTTP (\d{3})\b/);
+  if (!match) return null;
+  const status = Number.parseInt(match[1], 10);
+  return Number.isFinite(status) ? status : null;
+}
+
+function transportErrorCode(err: unknown): string | null {
+  let current = err;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current || typeof current !== 'object') return null;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+function isTransientEncoreFetchError(err: unknown): boolean {
+  if (err instanceof SyntaxError) return false;
+  if (!(err instanceof Error)) return false;
+
+  const status = httpStatusFromEncoreError(err);
+  if (status != null) {
+    if (status >= 500 && status <= 599) return true;
+    if (status === 408 || status === 429) return true;
+    return false;
+  }
+
+  const code = transportErrorCode(err);
+  if (
+    code === 'ECONNRESET' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'EPIPE' ||
+    code === 'UND_ERR_SOCKET' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    code === 'UND_ERR_HEADERS_TIMEOUT' ||
+    code === 'UND_ERR_BODY_TIMEOUT'
+  ) {
+    return true;
+  }
+
+  const msg = err.message.toLowerCase();
+  return (
+    msg.includes('fetch failed') ||
+    msg.includes('network') ||
+    msg.includes('econnrefused') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('socket') ||
+    err.name === 'AbortError'
+  );
+}
+
 export async function waitForEncoreJob(
   jobId: string,
   options: {
@@ -190,7 +245,17 @@ export async function waitForEncoreJob(
     if (options.isCancelled?.()) {
       throw new Error(`Encore job ${jobId} cancelled`);
     }
-    const job = await getEncoreJob(jobId);
+    let job: EncoreJob;
+    try {
+      job = await getEncoreJob(jobId);
+    } catch (err) {
+      if (!isTransientEncoreFetchError(err)) throw err;
+      process.stderr.write(
+        `[encore] job poll retry for ${jobId}: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+      await new Promise((r) => setTimeout(r, ENCORE_POLL_MS));
+      continue;
+    }
     const status = (job.status ?? 'QUEUED') as EncoreJobStatus;
     options.onProgress?.(job.progress ?? 0, status);
     if (status === 'SUCCESSFUL') return job;

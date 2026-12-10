@@ -22,6 +22,15 @@
 
 name: vmp-media-worker
 
+# Watchtower runs this inside each labelled container; the pipeline's per-job
+# .lock files are the update gate. Exit 75 = EX_TEMPFAIL (skip this cycle).
+# TMP_DIR_BASE is read from each container environment and must stay under
+# /media so every container sees the same host path. The per-container check is
+# best-effort — a job can start just after it, and a crashed run can leave a
+# stale lock. Upgrade to pause/drain/update orchestration if either matters.
+x-transcoding-lock-labels: &transcoding-lock-labels
+  - 'com.centurylinklabs.watchtower.lifecycle.pre-update=d=$${TMP_DIR_BASE:-/media/tmp/video_pipeline}; while [ "$$d" != "$${d#[[:space:]]}" ]; do d=$${d#[[:space:]]}; done; while [ "$$d" != "$${d%[[:space:]]}" ]; do d=$${d%[[:space:]]}; done; for f in "$$d"/*/.lock "$$d"/.[!.]*/.lock "$$d"/..?*/.lock; do [ -e "$$f" ] && exit 75; done; exit 0'
+
 x-worker-env: &worker-env
   # Redis requires a password (coordinator sets --requirepass) — same
   # VMP_REDIS_PASSWORD as the coordinator's .env.
@@ -29,6 +38,7 @@ x-worker-env: &worker-env
   # links set WORKER_REDIS_URI=rediss://... against a TLS terminator in front
   # of the coordinator's Redis (upgrade when Redis gains native TLS here).
   ENCORE_SETTINGS_REDIS_URI: ${WORKER_REDIS_URI:-redis://:${VMP_REDIS_PASSWORD:?Set VMP_REDIS_PASSWORD}@${VMP_COORDINATOR:-redis}:6379}
+  TMP_DIR_BASE: ${TMP_DIR_BASE:-/media/tmp/video_pipeline}
   ENCORE_SETTINGS_PROFILE_LOCATION: file:/profiles/profiles.yml
   ENCORE_SETTINGS_SHARED_WORK_DIR: /shared/work
   ENCORE_SETTINGS_CONCURRENCY: "3"
@@ -51,6 +61,7 @@ x-worker-common: &worker-common
     dockerfile: worker/Dockerfile
   restart: unless-stopped
   networks: [vmp-media]
+  labels: *transcoding-lock-labels
   environment: *worker-env
   volumes:
     - ${ENCORE_MEDIA_MOUNT:-/mnt}:/media
@@ -73,6 +84,7 @@ services:
     environment:
       - WATCHTOWER_CLEANUP=true
       - WATCHTOWER_POLL_INTERVAL=3600
+      - WATCHTOWER_LIFECYCLE_HOOKS=true
   # CPU-only worker (no GPU device passed). Also the auto-detect fallback.
   worker:
     <<: *worker-common
@@ -121,11 +133,13 @@ services:
   # resolve them, or remote packagers only succeed on aggregate jobs.
   encore-packager:
     profiles: [packager]
+    labels: *transcoding-lock-labels
     image: eyevinntechnology/encore-packager:latest
     restart: unless-stopped
     networks: [vmp-media]
     environment:
       REDIS_URL: ${WORKER_REDIS_URI:-redis://:${VMP_REDIS_PASSWORD:-}@${VMP_COORDINATOR:-redis}:6379}
+      TMP_DIR_BASE: ${TMP_DIR_BASE:-/media/tmp/video_pipeline}
       REDIS_QUEUE: ${REDIS_QUEUE:-packaging-queue}
       CALLBACK_URL: ${PACKAGER_CALLBACK_URL:-http://vmp:${VMP_PACKAGER_SECRET:-}@${VMP_COORDINATOR:-vmp-supervisor}:8788/vmp/api}
       ENCORE_PASSWORD: ${VMP_PACKAGER_SECRET:-}

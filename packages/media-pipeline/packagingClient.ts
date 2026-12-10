@@ -27,6 +27,10 @@ const PACKAGING_FETCH_TIMEOUT_MS = Math.max(
   5_000,
   Number.parseInt(process.env.PACKAGING_FETCH_TIMEOUT_MS || '15000', 10) || 15_000,
 );
+const PACKAGING_ENQUEUE_RETRY_MS = Math.max(
+  250,
+  Number.parseInt(process.env.PACKAGING_ENQUEUE_RETRY_MS || '30000', 10) || 30_000,
+);
 
 function packagingAuthHeaders(): Record<string, string> {
   if (!PACKAGING_SECRET) return {};
@@ -63,6 +67,12 @@ function isTransientPackagingFetchError(err: unknown): boolean {
   );
 }
 
+function isTransientPackagingEnqueueError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const status = httpStatusFromPackagingError(err);
+  return status != null && ((status >= 500 && status <= 599) || status === 408 || status === 429);
+}
+
 export type PackagingRegistration = {
   jobId: string;
   encoreJobUrl: string;
@@ -91,21 +101,39 @@ export type PackagingStatus = {
 };
 
 export async function registerAndEnqueuePackaging(reg: PackagingRegistration): Promise<void> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), PACKAGING_FETCH_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${SUPERVISOR_BASE}/api/packaging/enqueue`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...packagingAuthHeaders() },
-      body: JSON.stringify(reg),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`packaging enqueue failed: HTTP ${res.status} ${text.slice(0, 300)}`);
+  const started = Date.now();
+  for (;;) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), PACKAGING_FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${SUPERVISOR_BASE}/api/packaging/enqueue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...packagingAuthHeaders() },
+        body: JSON.stringify(reg),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`packaging enqueue failed: HTTP ${res.status} ${text.slice(0, 300)}`);
+      }
+      return;
+    } catch (err) {
+      if (
+        !isTransientPackagingEnqueueError(err) ||
+        Date.now() - started >= PACKAGING_ENQUEUE_RETRY_MS
+      ) {
+        throw err;
+      }
+      const remainingMs = PACKAGING_ENQUEUE_RETRY_MS - (Date.now() - started);
+      process.stderr.write(
+        `[packaging] enqueue retry for ${reg.jobId}: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+      await new Promise((r) => setTimeout(r, Math.min(PACKAGING_POLL_MS, remainingMs)));
+      if (Date.now() - started < PACKAGING_ENQUEUE_RETRY_MS) continue;
+      throw err;
+    } finally {
+      clearTimeout(timeout);
     }
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
