@@ -15,6 +15,7 @@ import {
   serverExceptionProperties,
   shouldCaptureServerException,
 } from '../../utils/posthogServerExceptions';
+import { resolveServerPostHogIngestHost } from '../utils/posthogServer';
 
 /** The bits of the H3 event Nitro hands the `error` hook that we use. */
 type ErrorHookEvent = {
@@ -28,7 +29,7 @@ export default defineNitroPlugin((nitroApp) => {
   if (!isPostHogConfigured(config)) return;
   const publicKey = (config.public.posthog?.publicKey ?? '').trim();
 
-  const host = (config.public.posthog?.host ?? '').trim() || undefined;
+  const host = resolveServerPostHogIngestHost(config);
   const environment = (config.public.deployTier ?? '').trim() || undefined;
 
   // Built on the first real fault, so healthy isolates never pay for a second client.

@@ -12,4 +12,27 @@ describe('posthogServer helpers', () => {
     assert.equal(typeof mod.getAllServerPostHogFeatureFlags, 'function');
     assert.equal(typeof mod.shutdownServerPostHog, 'function');
   });
+
+  it('prefers the dedicated ingestion host over the module cloud host', async () => {
+    const { resolveServerPostHogIngestHost } = await import('../server/utils/posthogServer');
+    assert.equal(
+      resolveServerPostHogIngestHost({
+        public: {
+          posthogIngestHost: 'https://n.tjm.sk/',
+          posthog: { host: 'https://eu.posthog.com' },
+        },
+      }),
+      'https://n.tjm.sk/',
+    );
+  });
+
+  it('falls back to the module host for older runtime config', async () => {
+    const { resolveServerPostHogIngestHost } = await import('../server/utils/posthogServer');
+    assert.equal(
+      resolveServerPostHogIngestHost({
+        public: { posthog: { host: 'https://eu.i.posthog.com' } },
+      }),
+      'https://eu.i.posthog.com',
+    );
+  });
 });
