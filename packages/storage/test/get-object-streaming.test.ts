@@ -94,6 +94,27 @@ describe('S3CompatibleStorageProvider getObject', () => {
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.input.Range, 'bytes=100-149');
   });
+
+  it('marks bypassed reads as uncacheable in the backing object request', async () => {
+    const sent: GetObjectCommand[] = [];
+    const mockClient = {
+      async send(command: GetObjectCommand) {
+        sent.push(command);
+        return { Body: makeTestStream(), ContentLength: 3 };
+      },
+    };
+
+    const provider = new S3CompatibleStorageProvider({
+      id: 'test',
+      bucket: 'test-bucket',
+      client: mockClient as unknown as S3Client,
+    });
+    await provider.getObject('thumbnails/video-1/large.jpg');
+    await provider.getObject('thumbnails/video-1/large.jpg', { bypassCache: true });
+
+    assert.equal(sent[0]?.input.ResponseCacheControl, undefined);
+    assert.equal(sent[1]?.input.ResponseCacheControl, 'no-store');
+  });
 });
 
 describe('S3CompatibleStorageProvider putObject', () => {

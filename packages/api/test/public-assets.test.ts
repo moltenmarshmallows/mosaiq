@@ -4,6 +4,7 @@ import {
   buildPublicAssetUrl,
   extractPublicAssetKey,
   getPublicAssetsBaseUrl,
+  handlePublicAsset,
   isAllowlistedPublicAssetKey,
   rewriteStoredPublicObjectUrl,
 } from '../src/publicAssets.js';
@@ -56,5 +57,40 @@ describe('publicAssets URL helpers', () => {
   it('leaves externally hosted URLs unchanged', () => {
     const external = 'https://img.example.com/thumbnails/other.jpg';
     assert.equal(rewriteStoredPublicObjectUrl(external, env), external);
+  });
+});
+
+describe('handlePublicAsset storage reads', () => {
+  it('bypasses the backing storage cache for overwriteable thumbnails only', async () => {
+    const calls: { key: string; opts?: { bypassCache?: boolean } }[] = [];
+    const storage = {
+      async getObject(key: string, opts?: { bypassCache?: boolean }) {
+        calls.push({ key, opts });
+        return {
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1]));
+              controller.close();
+            },
+          }),
+          contentType: 'image/jpeg',
+          size: 1,
+        };
+      },
+    };
+    const env = { STORAGE: storage };
+
+    for (const path of ['thumbnails/vid/large.jpg?v=2', 'cms/image.png']) {
+      const response = await handlePublicAsset(
+        new Request(`https://api.example/api/assets/${path}`),
+        env as unknown as Parameters<typeof handlePublicAsset>[1],
+        {},
+      );
+      assert.equal(response.status, 200);
+      await response.arrayBuffer();
+    }
+
+    assert.equal(calls[0]?.opts?.bypassCache, true);
+    assert.equal(calls[1]?.opts?.bypassCache, undefined);
   });
 });

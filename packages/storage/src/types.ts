@@ -21,6 +21,8 @@ export interface ByteRange {
 
 export interface GetObjectOptions {
   range?: ByteRange;
+  /** Bypass shared HTTP caches for overwriteable objects. */
+  bypassCache?: boolean;
 }
 
 export interface GetObjectResult {
