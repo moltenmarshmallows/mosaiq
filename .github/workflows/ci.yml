@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   mobile-permissions:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,7 +43,7 @@ jobs:
         run: python3 -m unittest scripts.test_sync_altstore_permissions
 
   changes:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     outputs:
       api-node: ${{ steps.detect.outputs.api-node }}
     steps:
@@ -71,7 +71,7 @@ jobs:
           echo "api-node=$api_node" >> "$GITHUB_OUTPUT"
 
   typecheck:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@v7
         with:
@@ -101,7 +101,7 @@ jobs:
 
   api-node:
     needs: changes
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     steps:
       - name: Skip api-node verification (no relevant changes)
         if: needs.changes.outputs.api-node != 'true'

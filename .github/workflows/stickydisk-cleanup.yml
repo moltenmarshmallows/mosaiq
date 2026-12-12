@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   delete-legacy-npm-sticky-disks:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@v7
         with:

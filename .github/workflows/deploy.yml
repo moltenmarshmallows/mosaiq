@@ -48,7 +48,7 @@ concurrency:
 jobs:
   deploy-staging:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/main')) || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     environment: staging
     timeout-minutes: 45
     steps:
@@ -87,7 +87,7 @@ jobs:
 
   deploy-production:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.target == 'production')
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     environment: production
     timeout-minutes: 45
     steps:

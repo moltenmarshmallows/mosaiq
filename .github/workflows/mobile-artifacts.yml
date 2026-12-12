@@ -66,7 +66,7 @@ env:
 
 jobs:
   validate-mobile:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     defaults:
       run:
         working-directory: apps/mobile
@@ -119,7 +119,7 @@ jobs:
   build-android:
     if: ${{ inputs.build_android }}
     needs: validate-mobile
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     # Gradle auto-download of NDK 27.1.12297006 can stall silently for hours;
     # fail the job instead of burning the default 6h runner limit.
     timeout-minutes: 30
@@ -207,7 +207,7 @@ jobs:
   build-android-tv:
     if: ${{ inputs.build_android_tv }}
     needs: validate-mobile
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     # Gradle auto-download of NDK 27.1.12297006 can stall silently for hours;
     # fail the job instead of burning the default 6h runner limit.
     timeout-minutes: 30
@@ -304,7 +304,7 @@ jobs:
 
   build-ios:
     needs: validate-mobile
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: xcode-27
     defaults:
       run:
         working-directory: apps/mobile
@@ -519,7 +519,7 @@ jobs:
     concurrency:
       group: mobile-artifacts-publish-${{ needs.build-ios.outputs.flavor_label }}-v${{ needs.build-ios.outputs.version_name }}-build${{ needs.build-ios.outputs.build_number }}
       cancel-in-progress: false
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: self-hosted
     permissions:
       contents: write
       actions: read

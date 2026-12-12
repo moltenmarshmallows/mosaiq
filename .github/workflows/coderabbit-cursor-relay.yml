@@ -79,7 +79,7 @@ jobs:
        github.event.comment.user.login == 'coderabbitai[bot]') ||
       (github.event_name == 'pull_request_review' &&
        github.event.review.user.login == 'coderabbitai[bot]')
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     steps:
       # Always default-branch scripts — never PR head (fork or otherwise).
       - uses: actions/checkout@v7
