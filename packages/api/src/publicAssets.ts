@@ -221,10 +221,12 @@ export async function handlePublicAsset(
       return new Response(null, { status: 200, headers });
     }
 
-    const object = await storage.getObject(
-      objectPath,
-      byteRange ? { range: byteRange } : undefined,
-    );
+    // Thumbnail keys are overwritten in place; ?v= never reaches the backing object URL.
+    const bypassCache = objectPath.startsWith('thumbnails/');
+    const object = await storage.getObject(objectPath, {
+      ...(byteRange ? { range: byteRange } : {}),
+      ...(bypassCache ? { bypassCache: true } : {}),
+    });
     if (!object) {
       return jsonResponse({ error: 'Asset not found' }, 404, corsHeaders);
     }

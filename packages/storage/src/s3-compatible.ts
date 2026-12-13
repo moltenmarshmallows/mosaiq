@@ -150,6 +150,7 @@ export class S3CompatibleStorageProvider implements ObjectStorageProvider {
         new GetObjectCommand({
           Bucket: this.bucket,
           Key: key,
+          ...(opts?.bypassCache ? { ResponseCacheControl: 'no-store' } : {}),
           ...(range
             ? {
                 Range:
