@@ -76,14 +76,14 @@ VMP (Video Monetization Platform) is a subscription-gated HLS video streaming pl
 | `@vmp/shared` | `packages/shared` | Shared TypeScript types |
 | `@vmp/storage` | `packages/storage` | Pluggable object storage (R2 / S3-compatible) |
 | `@vmp/payments` | `packages/payments` | Payment provider registry (Stripe, legacy Qerko) |
-| `@vmp/api-node` | `packages/api-node` | Deno Deploy backup API (Postgres + S3 adapters) |
-| `@vmp/media-pipeline` | `packages/media-pipeline` | Media VM: SVT Encore + Shaka HLS → R2 |
+| `@vmp/api-node` | `packages/api-node` | Experimental Deno Deploy standby API (Postgres + object-storage adapters; not a live replica) |
+| `@vmp/media-pipeline` | `packages/media-pipeline` | Media VM: SVT Encore + Shaka HLS → object storage |
 
 ### Infrastructure
 
 | Concern | Service |
 |---|---|
-| Video/asset storage | Cloudflare R2 |
+| Video/asset storage | Private Backblaze B2 (S3-compatible) |
 | API + auth backend | Cloudflare Workers |
 | Database | Cloudflare D1 (SQLite) |
 | Config format | `wrangler.json` for `@vmp/api` (exception: `@vmp/web` uses `wrangler.workers.toml`) |
@@ -164,7 +164,7 @@ All prices, limits, and plan names are configurable via `admin_settings` in D1. 
   - **When to roll your own:** only when no suitable module exists, the dependency is unmaintained/incompatible (verify on target Nuxt/Worker version), or the requirement is trivially small (a few lines) and a module would add more complexity than value.
   - **Process:** grep the codebase and `package.json` files first; cite the chosen module in the PR description. Example: GTM via `@saslavik/nuxt-gtm`, not a custom `plugins/gtm.client.ts`.
 - **PRs**: one PR per step; **never push to `main`** (see [Git workflow](#git-workflow-mandatory--read-first)). PR description should list every file changed and why.
-- **Deno Deploy backup API (`@vmp/api-node`)**: PR CI job `api-node` runs `npm run verify:api-node` (typecheck, tests, build). Actual Deno Deploy happens via Deno’s linked-repo git integration (preview on PRs, production on `main`) — **not** from `deploy.yml`. Check the Deno Deploy build status on the PR before merging api-node changes. Optional post-deploy smoke: `.github/scripts/smoke-api-node-backup.sh` against `API_URL_BACKUP`.
+- **Deno Deploy standby API (`@vmp/api-node`)**: PR CI job `api-node` runs `npm run verify:api-node` (typecheck, tests, build). Actual Deno Deploy happens via Deno’s linked-repo git integration (preview on PRs, production on `main`) — **not** from `deploy.yml`. Check the Deno Deploy build status on the PR before merging api-node changes. Optional post-deploy smoke: `.github/scripts/smoke-api-node-backup.sh` against `API_URL_BACKUP`. Smoke coverage proves runtime liveness only; primary-side replication was removed in PR #1084, so do not treat api-node as backup/recovery-ready without a new architecture decision.
 - **Before writing code for a step**: read all files that will be modified, check if migrations already exist, confirm API contract before implementing, implement API first then frontend, smoke-test with `wrangler dev`.
 - **`package-lock.json`**: never edit the lockfile by hand. Whenever you change dependency versions in any `package.json`, run `npm install` at the repo root so the lockfile is regenerated in sync — CI uses `npm ci`, which fails if the lockfile does not match `package.json`.
 
@@ -310,8 +310,6 @@ COMGATE_COUNTRY         — optional; default `CZ` (Comgate hosted gateway count
 RSS_SECRET              — 32+ random chars used only to sign/tokenize personal account RSS URLs (`/api/feed/:userId/:token` and `/api/account/rss`); not required for the public feed endpoint (`/api/feed/public`)
 PEPPOL_AP_API_KEY       — Peppol Access Point REST API key for live SK eFaktura transmission (billing; stub mode works without it)
 VMP_API_PIPELINE_SECRET — shared with media-pipeline for `POST /api/admin/videos/:id/pipeline-status` HLS availability callbacks
-REPLICATION_TARGET_URL — full URL to Deno ingest (`/api/internal/replication/ingest` on api-node)
-REPLICATION_TARGET_TOKEN — bearer token for replication ingest (same value as api-node `REPLICATION_INGEST_TOKEN`)
 B2_BUCKET_NAME / B2_ACCESS_KEY_ID / B2_SECRET_ACCESS_KEY — private Backblaze B2 origin (production). Optional `B2_S3_ENDPOINT`, `B2_REGION`. **Set on both `vmp-api` and `vmp-billing`** (same values; billing needs them for e-invoice XML).
 ```
 
@@ -348,7 +346,7 @@ MOBILE_ANDROID_PACKAGE                  — optional override; defaults to sk.tj
 
 Unset means both routes 404, which is the pre-existing behaviour. See `docs/native-clients-promotion-checklist.md` item **S5**.
 
-Queue bindings (Worker `env` keys, from `packages/api/wrangler.json`): `vmp_replication_events`, `vmp_push_delivery`. Queue resource names: `vmp-replication-events`, `vmp-push-delivery`.
+Queue binding (Worker `env` key, from `packages/api/wrangler.json`): `vmp_push_delivery`. Queue resource name: `vmp-push-delivery`. The former `vmp-replication-events` queue/binding was removed from the app in PR #1084; do not re-add it without a backup architecture decision.
 
 
 <!-- nx configuration start-->
