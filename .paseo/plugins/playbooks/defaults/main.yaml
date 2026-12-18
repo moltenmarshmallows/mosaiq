@@ -1,0 +1,5 @@
+tiers:
+  worker:
+    - { provider: devin, model: swe-2-1-medium, mode: bypass }
+agent:
+  tier: worker

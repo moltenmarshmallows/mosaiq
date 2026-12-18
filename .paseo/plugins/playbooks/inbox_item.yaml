@@ -1,0 +1,36 @@
+title: Inbox item draft PR
+description: Investigates one PostHog inbox report, implements it in the mosaiq repository and opens a draft PR.
+manager: { mode: none }
+
+inputs:
+  report_id:
+    type: string
+    required: true
+    description: UUID of the PostHog inbox report
+  title:
+    type: string
+    required: true
+    description: Short title of the report
+  summary:
+    type: string
+    default: ""
+    description: What the report asks for
+
+outputs:
+  pr_url: { type: string }
+
+steps:
+  - id: implement
+    description: Reads the full report, implements the change on a feature branch and opens the draft PR, then writes the PR link back to PostHog.
+    role:
+      name: inbox-implementer
+      prompt: |
+        PostHog inbox report: {{ inputs.report_id }}
+        Title: {{ inputs.title }}
+
+        {{ inputs.summary }}
+    inputs: [report_id, title, summary]
+    outputs:
+      pr_url: { type: string }
+    retries: 1
+    timeout: 3h

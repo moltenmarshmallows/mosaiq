@@ -1,0 +1,31 @@
+title: PostHog inbox sweep
+description: Lists PostHog self-driving inbox reports that have no draft PR yet and opens one draft PR per item.
+manager: { mode: none }
+
+steps:
+  - id: triage
+    description: Reads the PostHog inbox and returns the reports not yet acted on, so the sweep never touches the same report twice.
+    role:
+      name: inbox-triager
+      prompt: Sweep the PostHog inbox now.
+    outputs:
+      items: { type: list, description: "Flat objects: [{id, title, summary}]" }
+    timeout: 30m
+
+  - id: spawn
+    description: One child run per new report, each opening its own draft PR.
+    needs: [triage]
+    inputs: { items: "{{ steps.triage.outputs.items }}" }
+    fanout:
+      background: true
+      playbook: inbox_item
+      items: "{{ inputs.items }}"
+      key: "{{ item.id }}"
+      inputs:
+        report_id: "{{ item.id }}"
+        title: "{{ item.title }}"
+        summary: "{{ item.summary }}"
+      workspace_name: "Inbox: {{ item.id }}"
+      max_active: 2
+    on: { some_failed: complete }
+    timeout: 8h
