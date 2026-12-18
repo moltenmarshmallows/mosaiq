@@ -187,7 +187,7 @@ These are open Linear issues without active implementation milestones on the pro
 |--------|--------|-------|-------------|
 | [TOJ-5](https://linear.app/tojemoc/issue/TOJ-5) | [#334](https://github.com/tojemoc/vmp/issues/334) | QA: AirPlay serves lock/preview manifest | AirPlay button exists on watch; **manual QA still needed** |
 | [TOJ-6](https://linear.app/tojemoc/issue/TOJ-6) | [#337](https://github.com/tojemoc/vmp/issues/337) | QA: Miracast locked-video UX | Cast button exists; **manual QA still needed** |
-| [TOJ-9](https://linear.app/tojemoc/issue/TOJ-9) | [#435](https://github.com/tojemoc/vmp/issues/435) | RFC: Backup stack (bunny.net / Backblaze) | Deno Deploy `@vmp/api-node` backup API exists; bunny/Backblaze investigation still open |
+| [TOJ-9](https://linear.app/tojemoc/issue/TOJ-9) | [#435](https://github.com/tojemoc/vmp/issues/435) | RFC: Backup stack (bunny.net / Backblaze) | `@vmp/api-node` is only an experimental standby after replication removal in [#1084](https://github.com/tojemoc/vmp/pull/1084); owner direction favors Cloudflare Workers over Deno, and backup/recovery architecture remains open |
 | [TOJ-14](https://linear.app/tojemoc/issue/TOJ-14) | [#441](https://github.com/tojemoc/vmp/issues/441) | Q: Inspired by peer streaming projects | Research only; MoQ livestreams + feature modules are related partial progress |
 
 ### Mosaiq multi-tenant platform (`mosaiq-multi-tenant`)

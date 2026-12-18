@@ -155,9 +155,9 @@ enabled providers.
 
 ## 11. Replication / Backup API 🟢
 
-**Files:** `packages/api/src/replication.ts`, `packages/api-node/`
+**Files:** `packages/api-node/` (legacy inactive receiver)
 
-- Replicates `stripe_*` columns. Follows DB schema changes automatically.
+- The former D1 → Postgres pipeline replicated `stripe_*` columns, but the primary-side producer was removed in [#1084](https://github.com/tojemoc/vmp/pull/1084). There is no active replication coupling to universalize unless that architecture is restored.
 
 ---
 

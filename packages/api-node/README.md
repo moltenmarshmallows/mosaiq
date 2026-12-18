@@ -1,9 +1,11 @@
-# @vmp/api-node — VMP API on Deno Deploy
+# @vmp/api-node — experimental VMP API standby on Deno Deploy
+
+> **Recovery status: not a backup.** The primary D1 → Postgres replication pipeline was removed in [#1084](https://github.com/tojemoc/vmp/pull/1084). This package is an experimental cold standby only; do not route failover traffic to it or treat its Postgres database as restorable until the backup-stack architecture in [#435](https://github.com/tojemoc/vmp/issues/435) is decided and a recovery drill passes.
 
 HTTP server that runs the **same** `@vmp/api` Worker handlers with adapter bindings for:
 
 - **D1** → managed **PostgreSQL** via `DATABASE_URL` (Deno Deploy injects per context: local / preview / production)
-- **R2** → S3-compatible bucket (`@aws-sdk/client-s3`)
+- **Object storage** → S3-compatible provider through `@vmp/storage` (B2/S3 depending on env), exposed as an R2-like `BUCKET`
 - **KV** → `kv_store` Postgres table (rate limits)
 - **Cache** → in-memory LRU
 - **Durable Objects** → in-memory segment rate limiter
@@ -21,6 +23,8 @@ Deploy target: [Deno Deploy](https://docs.deno.com/deploy/) via **linked GitHub 
 | Push to `main` | Deno Deploy (git integration) | Automatic production deploy |
 
 `deploy.yml` does **not** deploy api-node. CLI uploads via `deno deploy` from GitHub Actions fail consistently; git-triggered Deno builds are the source of truth.
+
+These gates prove only that the service can build, boot, reach Postgres, and serve selected routes. They do **not** prove database freshness, media availability, or recovery readiness.
 
 Optional manual smoke (`.github/scripts/smoke-api-node-backup.sh`):
 
@@ -41,9 +45,11 @@ Required GitHub configuration: none for Deno Deploy upload (git integration hand
 
 - [Architecture](#architecture)
 - [Deno Deploy setup](#deno-deploy-setup)
-- [CI prebuild (same as local release)](#ci-prebuild-same-as-local-release)
+- [CI verify (same as local release)](#ci-verify-same-as-local-release)
 - [Local development](#local-development)
-- [D1 → Postgres replication (Cloudflare Queues)](#d1--postgres-replication-cloudflare-queues)
+- [Recovery posture](#recovery-posture)
+- [Legacy replication ingest (inactive)](#legacy-replication-ingest-inactive)
+- [Observability gap](#observability-gap)
 - [Optional admin write log](#optional-admin-write-log)
 - [Legacy VM / Fly.io paths](#legacy-vm--flyio-paths)
 - [Related documentation](#related-documentation)
@@ -87,22 +93,44 @@ Deno Deploy’s git integration builds `packages/api-node` (esbuild bundle → `
 
 ```bash
 cp .env.example .env
-# Set DATABASE_URL to a local or tunneled Postgres instance
+# Edit DATABASE_URL to a local or tunneled Postgres instance, then export the file;
+# the Node entrypoint does not auto-load .env.
+set -a && . ./.env && set +a
 npm run dev --workspace=@vmp/api-node
 ```
 
 Migrations from `packages/api/migrations/` are applied at boot (SQLite DDL translated for Postgres). Set `RUN_MIGRATIONS=0` if the schema is managed elsewhere (e.g. Deno pre-deploy migrations).
 
-## D1 → Postgres replication (Cloudflare Queues)
+## Recovery posture
 
-The primary API (Cloudflare Worker) enqueues row changes on **`vmp-replication-events`**. The Worker **`binding`** in `packages/api/wrangler.json` is `vmp_replication_events` — that string is the property on `env` in code (`getReplicationQueue` in `packages/api/src/queueBindings.ts`). The **`queue`** name (`vmp-replication-events`) is only the Cloudflare resource id.
+**Current state: not recovery-ready.** [#1084](https://github.com/tojemoc/vmp/pull/1084) removed the Worker-side replication producer, cron enqueue, admin controls, and `vmp-replication-events` queue binding. The ingest receiver in this package still exists, but nothing in the primary API sends events to it. A fresh Postgres database contains schema plus migration-seeded defaults only — no production users, videos, subscriptions, tenant state, or media metadata baseline.
 
-1. On the **Worker**, set secrets:
-   - `REPLICATION_TARGET_URL` — e.g. `https://<your-deno-app>/api/internal/replication/ingest`
-   - `REPLICATION_TARGET_TOKEN` — shared bearer secret
-2. On **Deno Deploy** (api-node), set the same value as `REPLICATION_INGEST_TOKEN` (or `REPLICATION_TARGET_TOKEN`).
-3. Cron (`*/5 * * * *`) runs `enqueueReplicationBatch`; the queue consumer POSTs batches to the ingest URL.
-4. Admin: `GET/PATCH /api/admin/replication` on the Worker (mode `d1_to_pg`, optional cursor reset).
+`/api/health` therefore means “the standby process can reach its dependencies,” not “the backup is fresh.” Before any emergency use, the maintainer must manually verify the deployment URL, schema version, data recency, object-storage access, secrets, and a write-reconciliation plan.
+
+### Primary database recovery today
+
+The usable database recovery mechanism is Cloudflare D1 on the primary API, not api-node:
+
+- [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is always on for production-subsystem databases and restores to any minute within the plan retention window (30 days on Workers Paid, 7 days on Free). Verify `wrangler d1 info video-subscription-db` reports `version: production` before relying on it.
+- Time Travel restores **in place** and cancels in-flight queries. Record the previous bookmark returned by the restore so it can be undone.
+- [`wrangler d1 export --remote`](https://developers.cloudflare.com/d1/best-practices/import-export-data/) can produce SQL copies for longer retention or off-platform storage, but a running export blocks other database requests. No automated export schedule exists in this repo.
+
+### Options that require an architecture decision
+
+1. **Retire api-node; use Cloudflare-native recovery.** Rely on D1 Time Travel plus an explicitly designed export/offsite-copy workflow. Smallest operational surface, but no independent non-Cloudflare API control-plane failover.
+2. **Keep Deno as a cold standby.** Requires a baseline bootstrap (D1 export → transform/import into Postgres), a repeatable freshness check, a public deployment hostname, smoke coverage, observability wiring, and a rehearsed write-reconciliation runbook. RPO is the baseline cadence plus unreconciled failover writes.
+3. **Replace it with a Cloudflare-native standby Worker.** This matches the current owner direction on [#435](https://github.com/tojemoc/vmp/issues/435), but a second Worker sharing the same D1 is not a data backup; cross-account or cross-database recovery still needs a replication/export design.
+4. **Treat media backup separately.** bunny.net / Backblaze evaluation remains open in [#435](https://github.com/tojemoc/vmp/issues/435). Database recovery does not recover HLS objects.
+
+Do not restore the removed queue replication as a side effect of documentation or maintenance work; that is an architecture decision.
+
+## Legacy replication ingest (inactive)
+
+`src/sync/replicationIngest.ts` and `POST /api/internal/replication/ingest` remain as inactive receiver code from the removed pipeline. Do not configure `REPLICATION_TARGET_URL`, `REPLICATION_TARGET_TOKEN`, or `REPLICATION_INGEST_TOKEN` expecting synchronization: there is no primary-side producer or admin control plane. The receiver can be removed or redesigned after the backup-stack decision.
+
+## Observability gap
+
+`.env.example` lists `POSTHOG_PROJECT_TOKEN` / `POSTHOG_HOST`, but `src/env.ts` and `src/types.ts` do not forward any `POSTHOG_*` values into the Worker env. The shared `@vmp/api` PostHog helpers therefore no-op on api-node even when those variables are set in Deno Deploy, which explains why PostHog has no identifiable backup API logs or metrics. If this runtime survives the architecture decision, wire observability explicitly with a distinct service name such as `vmp-api-backup` and smoke-test log/metric delivery before calling it monitorable.
 
 ## Optional admin write log
 
@@ -110,6 +138,8 @@ Mutating SQL can be recorded in `failover_write_log` for audit (`ENABLE_WRITE_LO
 
 - `GET /api/admin/failover/write-log`
 - `POST /api/admin/failover/write-log/export`
+
+This is a forensic/reconciliation aid, not a backup. The export contains parameterized PostgreSQL statements with parameters stored in JSON comments; it is not directly executable and cannot reconstruct data written before failover started.
 
 ## Legacy VM / Fly.io paths
 
@@ -120,6 +150,6 @@ Mutating SQL can be recorded in `failover_write_log` for audit (`ENABLE_WRITE_LO
 | Document | Description |
 | --- | --- |
 | [Repository README](../../README.md) | Monorepo overview, local setup, documentation map |
-| [AGENTS.md](../../AGENTS.md) | Primary Worker API, D1 schema, secrets, replication queue bindings |
+| [AGENTS.md](../../AGENTS.md) | Primary Worker API, D1 schema, secrets, queue bindings |
 | [DEPLOYMENT.md](../../DEPLOYMENT.md) | CI/CD, env templates, deploy workflow |
 | [packages/media-pipeline/README.md](../media-pipeline/README.md) | Media VM pipeline (SVT Encore + orchestrator; separate from api-node) |
