@@ -5,6 +5,8 @@
 
 Original ask kept below for audit.
 
+**Postscript (2026-12-18):** the `vmp-replication-events` queue instructions below are historical. PR [#1084](https://github.com/tojemoc/vmp/pull/1084) removed the app-side replication producer, consumer, binding, and admin controls; do not mirror that queue into current app wrangler config unless a new backup architecture decision restores it.
+
 ---
 
 ## Context

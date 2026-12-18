@@ -2,7 +2,7 @@
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Ftojemoc%2Fvmp.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Ftojemoc%2Fvmp?ref=badge_shield)
 
 
-Subscription-gated HLS video streaming: Cloudflare Worker API + Nuxt 4 web app, with optional Deno backup API and a media VM for transcoding.
+Subscription-gated HLS video streaming: Cloudflare Worker API + Nuxt 4 web app, with an experimental Deno standby API and a media VM for transcoding.
 
 ## Contents
 
@@ -21,12 +21,12 @@ Subscription-gated HLS video streaming: Cloudflare Worker API + Nuxt 4 web app, 
 | --- | --- |
 | API | Cloudflare Worker (`@vmp/api`) — REST, auth, Stripe, push, RSS |
 | Web | Nuxt 4 / Vue 3 (`@vmp/web`) — Cloudflare **Workers** SSR (`vmp-web-worker-dev` / `vmp-web-worker-prod`) |
-| Database | Cloudflare D1 (SQLite); Postgres shim on Deno backup |
-| Object storage | Cloudflare R2 (pluggable via `@vmp/storage`) |
+| Database | Cloudflare D1 (SQLite); experimental Postgres shim in `@vmp/api-node` |
+| Object storage | Private Backblaze B2 (pluggable via `@vmp/storage`) |
 | Payments | Stripe (+ optional legacy Qerko via `@vmp/payments`) |
 | Email / push | Brevo transactional, Web Push (VAPID) |
-| Transcoding | `@vmp/media-pipeline` on a media VM (SVT Encore + Shaka → R2) |
-| Backup API | `@vmp/api-node` on Deno Deploy (same handlers, Postgres + S3) |
+| Transcoding | `@vmp/media-pipeline` on a media VM (SVT Encore + Shaka → object storage) |
+| Standby API | `@vmp/api-node` on Deno Deploy (experimental; not a live replica) |
 
 Cloudflare **Pages** (`vmp-fe`) is deprecated. Do not attach production hostnames to Pages.
 
@@ -34,7 +34,7 @@ Cloudflare **Pages** (`vmp-fe`) is deprecated. Do not attach production hostname
 Browser ──► @vmp/web (Worker SSR)
                 │
                 ▼
-           @vmp/api (Worker) ──► D1 / R2 / KV
+           @vmp/api (Worker) ──► D1 / private B2 / KV
                 │
                 ├── Stripe webhooks, Brevo, Web Push
                 └── pipeline-status ◄── @vmp/media-pipeline (VM)
@@ -49,7 +49,7 @@ Browser ──► @vmp/web (Worker SSR)
 | `@vmp/shared` | [`packages/shared`](packages/shared) | Shared TypeScript types |
 | `@vmp/storage` | [`packages/storage`](packages/storage) | Pluggable object storage (R2 / S3-compatible) — [README](packages/storage/README.md) |
 | `@vmp/payments` | [`packages/payments`](packages/payments) | Payment provider registry (Stripe, legacy Qerko) — [README](packages/payments/README.md) |
-| `@vmp/api-node` | [`packages/api-node`](packages/api-node) | Deno Deploy backup API — [README](packages/api-node/README.md) |
+| `@vmp/api-node` | [`packages/api-node`](packages/api-node) | Experimental Deno Deploy standby API — [README](packages/api-node/README.md) |
 | `@vmp/media-pipeline` | [`packages/media-pipeline`](packages/media-pipeline) | Media VM: Encore + Shaka HLS + R2 — [README](packages/media-pipeline/README.md) |
 | `@vmp/offloading` | [`packages/offloading`](packages/offloading) | R2 ↔ Garage hot/cold tiering — [README](packages/offloading/README.md) |
 | `@vmp/moq-probe` | [`packages/moq-probe`](packages/moq-probe) | MoQ live broadcast diagnostic probe — [README](packages/moq-probe/README.md) |
@@ -112,7 +112,7 @@ Full Cloud-agent local notes (secrets, gotchas): [AGENTS.md → Cursor Cloud-spe
 | --- | --- |
 | Push to `main` | Staging: API Worker + web Worker (`vmp-web-worker-dev`) via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) |
 | Tag `v*.*.*` | Production: API Worker + web Worker (`vmp-web-worker-prod`) |
-| Push / PR (Deno git integration) | `@vmp/api-node` preview/production build on Deno Deploy — **not** from `deploy.yml`. PR check status is **pending until** `deploy/tjm/vmp` clears; maintainer log review on [console.deno.com](https://console.deno.com) is required when that check stays red. |
+| Push / PR (Deno git integration, if active) | Experimental `@vmp/api-node` preview/production build on Deno Deploy — **not** from `deploy.yml`. If the `deploy/tjm/vmp` check is absent or red, treat the deployment as unverified and inspect [console.deno.com](https://console.deno.com). |
 
 Manual commands:
 

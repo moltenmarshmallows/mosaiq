@@ -45,7 +45,7 @@ The canonical workflow uses:
 - pushes to `main` → staging API Worker (`@vmp/api`) + staging web Worker (`vmp-web-worker-dev`)
 - version tags (`v*.*.*`) → production API Worker + production web Worker (`vmp-web-worker-prod`)
 
-**Deno Deploy backup API (`@vmp/api-node`)** is **not** deployed from `deploy.yml`. Deno Deploy builds and deploys automatically from the linked GitHub repository on every push (including PR preview builds). CLI uploads via `deno deploy` from GitHub Actions have been observed to fail consistently while git-triggered builds succeed; rely on the Deno Deploy build status on the pull request and in [console.deno.com](https://console.deno.com) instead.
+**Deno Deploy standby API (`@vmp/api-node`)** is **not** deployed from `deploy.yml` and is **not a database backup**: primary-side replication was removed in [#1084](https://github.com/tojemoc/vmp/pull/1084). When the Deno git integration is active, Deno Deploy builds and deploys automatically from the linked GitHub repository on every push (including PR preview builds). CLI uploads via `deno deploy` from GitHub Actions have been observed to fail consistently while git-triggered builds succeed; rely on the Deno Deploy build status on the pull request and in [console.deno.com](https://console.deno.com) instead.
 
 Frontend deploy is **Workers only** (Nuxt `cloudflare-module` preset). Cloudflare Pages is deprecated in this repo.
 
@@ -62,9 +62,9 @@ New numbered files under `packages/api/migrations/` remain the source of truth f
 1. Prefer the supported path: from `packages/api`, run `bash ./scripts/ensure_d1_required_schema.sh --remote` (and stop using `migrations apply` on that database), or
 2. Sync history then resume apply: from `packages/api`, run `bash ./scripts/repair_d1_wrangler_migration_history.sh --remote` (stamps `0067` / `0068` when the objects already exist), then `npx wrangler d1 migrations apply video-subscription-db --remote` again.
 
-### Deno Deploy backup API (`@vmp/api-node`) — verify and deploy gates
+### Deno Deploy standby API (`@vmp/api-node`) — verify and deploy gates
 
-The backup API runs the same `@vmp/api` handlers on Deno Deploy with a Postgres D1 shim.
+The standby API runs the same `@vmp/api` handlers on Deno Deploy with a Postgres D1 shim. Treat it as experimental infrastructure only: its checks prove runtime liveness, not backup freshness or recovery readiness.
 
 **Pull requests (`.github/workflows/ci.yml`, job `api-node`):**
 
@@ -75,15 +75,15 @@ The backup API runs the same `@vmp/api` handlers on Deno Deploy with a Postgres 
 
 - Deno Deploy automatically builds and deploys from the linked repository on every push. PRs get preview deployments; merges to `main` update production.
 - **Check the Deno Deploy build status on the PR** (and preview URL in [console.deno.com](https://console.deno.com)) before merging api-node changes. Git-triggered builds are the source of truth; `deno deploy` CLI uploads from CI are not used.
-- Optional manual smoke after a production deploy (when `vars.API_URL_BACKUP` is set): `.github/scripts/smoke-api-node-backup.sh` checks:
+- Optional manual smoke after a production deploy (when `vars.API_URL_BACKUP` is set and the maintainer has confirmed the actual public standby origin): `.github/scripts/smoke-api-node-backup.sh` checks:
   - `GET /api/health` — `mode: "deno-deploy"`, database check `ok: true`
   - `GET /api/homepage/content` — HTTP 200 (catches runtime DB/Sentry shim failures that build alone would miss)
 
-Required for Deno backup API runtime (set in Deno Deploy dashboard, not GitHub Actions deploy):
+Required for the Deno standby runtime if it is intentionally kept (set in Deno Deploy dashboard, not GitHub Actions deploy):
 
 - `DATABASE_URL` (managed Postgres)
 - Worker-equivalent secrets (see `packages/api-node/.env.example`)
-- Optional variable for manual smoke: `API_URL_BACKUP` (public backup API origin, e.g. `https://vmp-backup-api.tjm.sk`)
+- Optional variable for manual smoke: `API_URL_BACKUP` (public standby API origin, if one is intentionally exposed)
 
 Local parity before opening a PR:
 
@@ -91,7 +91,7 @@ Local parity before opening a PR:
 npm run verify:api-node
 ```
 
-See [`packages/api-node/README.md`](packages/api-node/README.md) for runtime setup and replication ingest.
+See [`packages/api-node/README.md`](packages/api-node/README.md) for runtime setup, recovery posture, and the inactive replication receiver.
 
 Required repository secrets:
 
