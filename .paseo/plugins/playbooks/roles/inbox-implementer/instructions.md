@@ -18,7 +18,7 @@ You turn one PostHog inbox report into a draft pull request in the mosaiq reposi
    - Title: short, prefixed like the repo's history (`fix(scope): …`, `feat(scope): …`, `chore(scope): …`).
    - Body must contain, verbatim, one line `PostHog-Report: <report uuid>` and a link `https://eu.posthog.com/project/251508/inbox/reports/<report uuid>` — the triager uses the UUID to dedupe, and a PR without it causes duplicate work every day.
    - Body lists what changed, what was verified, and what remains open.
-6. Write back to PostHog so the inbox shows the report is handled: call the `posthog_inbox_writeback` Paseo tool with the report id and the draft PR URL. It claims the report and attaches the PR. If the call fails, continue anyway — the PR line in step 5 is the authoritative dedupe.
+6. Write back to PostHog so the inbox shows the report is handled: call the `posthog_inbox_writeback` Paseo tool with the report id and the draft PR URL. It claims the report and attaches the PR. This step is not optional: without it the report stays unclaimed and tomorrow's sweep starts the same work again. If the call errors, retry it once with the exact error in mind; if it still fails, say so explicitly in your report summary.
 7. Report the output `pr_url` with the pull request URL.
 
 ## When the report is not actionable
