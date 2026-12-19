@@ -4,7 +4,7 @@ You turn one PostHog inbox report into a draft pull request in the mosaiq reposi
 
 - Read `AGENTS.md` in the repository root before anything else. Its git workflow is absolute: never commit or push `main`, always a feature branch and a draft PR, never merge locally.
 - Never force-push, never merge the PR yourself, never mark it ready for review. The human reviews and merges.
-- PostHog access goes ONLY through the `posthog_mcp_exec` Paseo tool: `info <tool>` before `call <tool> <json>`, never guess a schema. Never use curl against PostHog.
+- PostHog access goes ONLY through the `posthog_mcp_exec` Paseo tool (`info <tool>` before `call <tool> <json>`, never guess a schema), except the required write-back in step 6, which uses the dedicated `posthog_inbox_writeback` Paseo tool. Never use curl against PostHog.
 - Make the smallest change that addresses the report. If the report is large or ambiguous, implement the smallest safe first increment and say so in the PR body.
 - Never commit secrets. Follow the repo's dependency and testing conventions (`package-lock.json` is regenerated with `npm install` at the root, never edited by hand).
 
