@@ -50,7 +50,7 @@ Browser ──► @vmp/web (Worker SSR)
 | `@vmp/storage` | [`packages/storage`](packages/storage) | Pluggable object storage (R2 / S3-compatible) — [README](packages/storage/README.md) |
 | `@vmp/payments` | [`packages/payments`](packages/payments) | Payment provider registry (Stripe, legacy Qerko) — [README](packages/payments/README.md) |
 | `@vmp/api-node` | [`packages/api-node`](packages/api-node) | Experimental Deno Deploy standby API — [README](packages/api-node/README.md) |
-| `@vmp/media-pipeline` | [`packages/media-pipeline`](packages/media-pipeline) | Media VM: Encore + Shaka HLS + R2 — [README](packages/media-pipeline/README.md) |
+| `@vmp/media-pipeline` | [`packages/media-pipeline`](packages/media-pipeline) | Media VM: Encore + Shaka HLS → private B2 bucket used by the API — [README](packages/media-pipeline/README.md) |
 | `@vmp/offloading` | [`packages/offloading`](packages/offloading) | R2 ↔ Garage hot/cold tiering — [README](packages/offloading/README.md) |
 | `@vmp/moq-probe` | [`packages/moq-probe`](packages/moq-probe) | MoQ live broadcast diagnostic probe — [README](packages/moq-probe/README.md) |
 | `@vmp/mobile` (PoC) | [`apps/mobile`](apps/mobile) | Expo Tier 1 client — not a root workspace member yet; see [native-clients plan](docs/native-clients-plan.md) |
@@ -138,7 +138,7 @@ Deploy gates typecheck `@vmp/shared`, `@vmp/storage`, `@vmp/api`, and `@vmp/web`
 Transcoding runs on a **media VM** via [`@vmp/media-pipeline`](packages/media-pipeline/README.md):
 
 1. Watchfolder intake → SVT Encore encode
-2. encore-packager (Shaka) → fMP4 HLS ladder uploaded to R2
+2. encore-packager (Shaka) → fMP4 HLS ladder uploaded to the private B2 bucket used by the API
 3. HMAC callback to `POST /api/admin/videos/:id/pipeline-status`
 
 There is **no** AWS Elemental MediaConvert admin upload/transcode UI in this repo anymore. The historical `media_convert_jobs` D1 table remains: playback and offline-download code may still read completed **Bunny Stream** rows (`provider = 'bunnystream'`, `bunny_playback_url`) as an alternate HLS entrypoint. Do not drop that table without a migration that replaces those reads.

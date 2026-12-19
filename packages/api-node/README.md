@@ -24,7 +24,7 @@ Deploy target: [Deno Deploy](https://docs.deno.com/deploy/) via **linked GitHub 
 
 `deploy.yml` does **not** deploy api-node. CLI uploads via `deno deploy` from GitHub Actions fail consistently; git-triggered Deno builds are the source of truth.
 
-These gates prove only that the service can build, boot, reach Postgres, and serve selected routes. They do **not** prove database freshness, media availability, or recovery readiness.
+These gates prove build, typecheck, and unit-test correctness only. Postgres connectivity and route responses require a completed runtime smoke against the deployed URL. Neither result proves database freshness, media availability, or recovery readiness.
 
 Optional manual smoke (`.github/scripts/smoke-api-node-backup.sh`):
 
@@ -91,11 +91,15 @@ Deno Deploy’s git integration builds `packages/api-node` (esbuild bundle → `
 
 ## Local development
 
+From the repository root:
+
 ```bash
-cp .env.example .env
+cp packages/api-node/.env.example packages/api-node/.env
 # Edit DATABASE_URL to a local or tunneled Postgres instance, then export the file;
-# the Node entrypoint does not auto-load .env.
-set -a && . ./.env && set +a
+# the Node entrypoint does not auto-load .env. Shell-quote values containing
+# metacharacters so the full URL survives, for example:
+# DATABASE_URL='postgresql://user:password@host:5432/db?sslmode=require&channel_binding=require'
+set -a && . ./packages/api-node/.env && set +a
 npm run dev --workspace=@vmp/api-node
 ```
 
@@ -105,7 +109,7 @@ Migrations from `packages/api/migrations/` are applied at boot (SQLite DDL trans
 
 **Current state: not recovery-ready.** [#1084](https://github.com/tojemoc/vmp/pull/1084) removed the Worker-side replication producer, cron enqueue, admin controls, and `vmp-replication-events` queue binding. The ingest receiver in this package still exists, but nothing in the primary API sends events to it. A fresh Postgres database contains schema plus migration-seeded defaults only — no production users, videos, subscriptions, tenant state, or media metadata baseline.
 
-`/api/health` therefore means “the standby process can reach its dependencies,” not “the backup is fresh.” Before any emergency use, the maintainer must manually verify the deployment URL, schema version, data recency, object-storage access, secrets, and a write-reconciliation plan.
+`/api/health` therefore means “the standby process can reach its dependencies,” not “the backup is fresh.” HTTP 200 only means the process is not `unhealthy`: an object-storage failure can still return 200 with top-level `status: "degraded"` and `checks.s3.ok: false`. Inspect `status` and the individual `checks` rather than treating HTTP success as proof that every dependency is healthy. Before any emergency use, the maintainer must manually verify the deployment URL, schema version, data recency, object-storage access, secrets, and a write-reconciliation plan.
 
 ### Primary database recovery today
 
