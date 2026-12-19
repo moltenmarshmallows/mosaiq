@@ -132,7 +132,7 @@ Do not restore the removed queue replication as a side effect of documentation o
 
 ## Legacy replication ingest (inactive)
 
-`src/sync/replicationIngest.ts` and `POST /api/internal/replication/ingest` remain as inactive receiver code from the removed pipeline. Do not configure `REPLICATION_TARGET_URL`, `REPLICATION_TARGET_TOKEN`, or `REPLICATION_INGEST_TOKEN` expecting synchronization: there is no primary-side producer or admin control plane. The receiver can be removed or redesigned after the backup-stack decision.
+`src/sync/replicationIngest.ts` and `POST /api/internal/replication/ingest` remain as inactive receiver code from the removed pipeline. Setting `REPLICATION_INGEST_TOKEN` (or the `REPLICATION_TARGET_TOKEN` fallback) enables the endpoint: a caller with the matching Bearer token can POST accepted events that are written to the database. Leave both token variables unset unless deliberately accepting those writes. There is no primary-side producer or admin control plane, so these variables do not enable synchronization. The receiver can be removed or redesigned after the backup-stack decision.
 
 ## Observability gap
 
