@@ -95,8 +95,10 @@ From the repository root:
 
 ```bash
 cp packages/api-node/.env.example packages/api-node/.env
-# Edit DATABASE_URL to a local or tunneled Postgres instance, then export the file;
-# the Node entrypoint does not auto-load .env. Shell-quote values containing
+# Edit DATABASE_URL to a local or tunneled Postgres instance. Set
+# FRONTEND_URL=http://localhost:3000 and API_PUBLIC_URL=http://localhost:8787 for
+# local generated links, and set JWT_SECRET and TOTP_ENCRYPTION_KEY for auth/2FA.
+# The Node entrypoint does not auto-load .env. Shell-quote values containing
 # metacharacters so the full URL survives, for example:
 # DATABASE_URL='postgresql://user:password@host:5432/db?sslmode=require&channel_binding=require'
 set -a && . ./packages/api-node/.env && set +a
